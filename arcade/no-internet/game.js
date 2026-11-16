@@ -44,7 +44,7 @@
       obstacles:[], monuments:[], windows:[], city:[], pending:0, nextSpawn:2.7, serial:0,
       sceneDistance:0, worldRoll:0, rollFrom:0, rollTarget:0, rollTime:1,
       morph:0, morphTarget:0, lastJumpTime:-100, finalInput:false, finalJumpTime:0, finalJumpSerial:null,
-      dropAt:0, cascadeCount:0,
+      dropAt:0, cascadeCount:0, extreme:null, extremeCleared:false, inputCount:0,
       player:{height:0,velocity:0,grounded:true,buffer:0,stumble:0,jumps:0},
       echoes:1, completion:null, reported:false, debugAssisted:false, reducedMotion,
       run:++runSerial, previousBest:Number(stored(bestKey))||0
@@ -72,13 +72,13 @@
     healthCue.textContent=cue;
   }
   function nextLap() {
-    if(s.mode!=='running' || s.health<=0 || s.scene!=='breath' || !s.finalInput) return;
+    if(s.mode!=='running' || s.health<=0 || s.scene!=='breath' || !s.extremeCleared) return;
     s.health=Math.min(s.maxHealth,s.health+1);
     // Session identity, time, score, earned totals and captured best survive the breath.
     s.lap++;s.variant=(s.lap-1)%3;
     Object.assign(s,{success:0,target:2,lapEarned:0,lapScore:0,nextSpawn:.65,
       pending:0,combo:0,multiplier:1,echoes:1,morph:0,morphTarget:0,
-      finalInput:false,finalJumpTime:0,finalJumpSerial:null,dropAt:0,cascadeCount:0,
+      finalInput:false,finalJumpTime:0,finalJumpSerial:null,extreme:null,extremeCleared:false,dropAt:0,cascadeCount:0,
       worldRoll:0,rollFrom:0,rollTarget:0,rollTime:1,impact:0,burst:0,waveTime:-100,lastJumpTime:-100});
     s.obstacles.length=0;s.monuments.length=0;s.windows.length=0;s.city.length=0;s.effects.length=0;
     Object.assign(s.player,{height:0,velocity:0,grounded:true,buffer:0,stumble:0});
@@ -87,8 +87,21 @@
   function action() {
     if(paused || document.hidden || s.mode==='complete') return;
     if(s.mode==='idle') reset(true);
-    // The same buffered jump in every view. No alternate airborne action.
-    if(audio.context?.state!=='running') audio.unlock();
+    s.inputCount++;audio.fart();
+    s.effects.push({age:0,z:0,height:s.player.height,puff:true,big:false});
+    if(s.effects.length>8)s.effects.shift();
+    if(s.scene==='extreme') {
+      const e=s.extreme;
+      if(e.phase==='active') {
+        e.acceptedPresses++;
+        if(e.firstPress===null)e.firstPress=e.time;
+        // An 8-unit/second ascent envelope makes late bursts fail visibly, not via a hidden time gate.
+        s.player.height=Math.min(30,1.35+8*(e.time-e.firstPress),s.player.height+1.35);
+        s.player.velocity=Math.min(7,s.player.velocity+4.5);
+        s.player.grounded=false;s.player.jumps++;s.lastJumpTime=s.simTime;
+      }
+      return;
+    }
     s.player.buffer=.16;
     jumpIfReady();
   }
@@ -97,10 +110,6 @@
     if(p.buffer<=0 || !p.grounded) return;
     p.buffer=0; p.grounded=false; p.velocity=7.7; p.jumps++;
     s.lastJumpTime=s.simTime;
-    if(s.scene==='finale' && !s.finalInput) {
-      s.finalInput=true;s.finalJumpTime=s.sceneTime;s.finalJumpSerial=p.jumps;
-    }
-    if(!['finale','coalesce','crash','collapse','breath'].includes(s.scene)) audio.jump(s.scene==='offline');
   }
   function enter(scene, reason) {
     if(reason) {
@@ -127,8 +136,15 @@
       s.city=Array.from({length:24},(_,i)=>({id:i,z:18+i*9,brokenAt:null,height:5+(i%4)*2}));
     } else if(scene==='coalesce') {
       s.target=0;s.success=0;audio.stopVoices();
-    } else if(scene==='finale') {
-      s.finalInput=false;s.finalJumpTime=0;s.finalJumpSerial=null;s.target=1;s.success=0;s.player.buffer=0;audio.stopVoices();
+    } else if(scene==='extreme') {
+      s.finalInput=false;s.extremeCleared=false;s.target=1;s.success=0;
+      Object.assign(s.player,{height:0,velocity:0,grounded:true,buffer:0});
+      s.worldRoll=0;s.rollFrom=0;s.rollTarget=0;s.morph=0;s.morphTarget=0;
+      s.extreme={phase:'ready',time:0,targetHeight:24,ttc:6,acceptedPresses:0,
+        firstPress:null,progress:0,cleared:false,contact:false,cactusZ:24,
+        caption:'MASH SPACE / TAP TO CLIMB • MISS = GAME OVER',cue:-1,
+        rewindPosition:0,history:[[0,24,0,0]],sample:0,visualHeight:0,visualZ:0,pose:0};
+      audio.stopVoices();
     } else if(scene==='collapse') {
       s.success=1;s.target=1;s.player.buffer=0;
       audio.payoff();
@@ -167,7 +183,6 @@
   }
   function landed() {
     if(s.mode!=='running') return;
-    if(s.scene==='finale' && s.finalInput && s.player.jumps===s.finalJumpSerial) {enter('collapse','input-landing');return;}
     if(!s.pending) return;
     const count=s.pending;s.pending=0;
     for(let i=0;i<count;i++) {
@@ -213,9 +228,7 @@
   }
   function update(dt) {
     if(s.mode!=='running') return;
-    // Anticipation is finite, but the ordinary final input is never fabricated by a clock.
-    const waiting=s.scene==='finale' && !s.finalInput && s.player.grounded;
-    if(!waiting) {s.simTime+=dt;s.sceneTime+=dt;}
+    s.simTime+=dt;s.sceneTime+=dt;
     s.beat=s.simTime/BEAT;
     s.recovery=Math.max(0,s.recovery-dt);
     s.impact=Math.max(0,s.impact-dt);s.burst=Math.max(0,s.burst-dt);
@@ -224,13 +237,13 @@
     const p=s.player;
     let justLanded=false;
     p.buffer=Math.max(0,p.buffer-dt);p.stumble=Math.max(0,p.stumble-dt);
-    jumpIfReady();
-    if(!p.grounded) {
+    if(s.scene!=='extreme')jumpIfReady();
+    if(!p.grounded && s.scene!=='extreme') {
       p.velocity-=18*dt;p.height+=p.velocity*dt;
       if(p.height<=0) {p.height=0;p.velocity=0;p.grounded=true;justLanded=true;landed();jumpIfReady();}
     }
     // The suspense arrests forward travel, not the meaning of a jump input.
-    if(!['rupture','coalesce','finale','collapse','breath','crash'].includes(s.scene)) {
+    if(!['rupture','coalesce','extreme','collapse','breath','crash'].includes(s.scene)) {
       s.distance+=s.speed*dt;s.sceneDistance+=s.speed*dt;
     }
     // Do the spectacular turn after landing, then settle before the next contact.
@@ -271,14 +284,64 @@
       if(s.mode!=='running') return;
       if(s.sceneTime>=16 && (p.grounded || justLanded)) enter('coalesce',s.success>=5?'earned':'deadline');
     } else if(s.scene==='coalesce') {
-      if(s.sceneTime>=2.2) enter('finale');
+      if(s.sceneTime>=2.2) enter('extreme');
+    } else if(s.scene==='extreme') {
+      updateExtreme(dt);
     } else if(s.scene==='collapse') {
       const fold=smooth(s.sceneTime/2.25);
       s.projectionBlend=1-fold;s.extrusion=1-fold;
       if(s.sceneTime>=2.4) enter('breath');
     } else if(s.scene==='breath') {
-      if(s.sceneTime>=1.15 && s.finalInput) nextLap();
+      if(s.sceneTime>=1.15 && s.extremeCleared) nextLap();
     }
+  }
+  // Fixed-time collision; the small scalar tape is presentation only, never simulation replay.
+  function updateExtreme(dt) {
+    const e=s.extreme,p=s.player;e.time+=dt;
+    if(e.phase==='ready') {
+      if(e.time>=1.5){e.phase='active';e.time=0;e.cue=-1;}
+      return;
+    }
+    if(e.phase==='active') {
+      p.velocity=Math.max(-9,p.velocity-5*dt);
+      p.height=clamp(p.height+p.velocity*dt,0,e.firstPress===null?0:Math.min(30,1.35+8*(e.time-e.firstPress)));
+      if(p.height===0){p.velocity=0;p.grounded=true;}
+      e.ttc=Math.max(0,6-e.time);e.cactusZ=4*e.ttc;
+      e.progress=clamp(p.height/e.targetHeight);
+      if(e.time>=6 && !e.contact) {
+        e.contact=true;
+        if(e.acceptedPresses<10 || e.firstPress===null || p.height<e.targetHeight) {
+          s.health=0;finishRun('death');return;
+        }
+        // Legacy finalInput is an alias for this genuine contact proof, not a fabricated jump.
+        e.cleared=true;s.extremeCleared=true;s.finalInput=true;s.success=1;
+        // Exactly one capped bonus, never points per press or a fallback success.
+        s.score+=150;s.lapScore+=150;s.earned++;s.lapEarned++;
+        e.phase='payoff';e.time=0;e.clearHeight=p.height;e.cue=-1;
+      }
+    } else if(e.phase==='payoff') {
+      const t=clamp(e.time/1.4);
+      e.visualZ=8*t*t;e.cactusZ=-12*t*t;
+      p.height=e.clearHeight+(30-e.clearHeight)*Math.sin(t*Math.PI/2);
+      if(e.time>=1.4){e.phase='rewind';e.time=0;e.cue=-1;audio.rewind();}
+    } else if(e.phase==='rewind') {
+      e.rewindPosition=clamp(e.time/2.2);
+      const index=(1-e.rewindPosition)*(e.history.length-1),i=Math.floor(index),f=index-i;
+      const a=e.history[i],b=e.history[Math.min(i+1,e.history.length-1)];
+      e.visualHeight=a[0]+(b[0]-a[0])*f;e.cactusZ=a[1]+(b[1]-a[1])*f;
+      e.visualZ=a[2]+(b[2]-a[2])*f;e.pose=a[3]+(b[3]-a[3])*f;
+      e.caption='REWIND ◀◀';
+      if(e.time>=2.2){Object.assign(p,{height:0,velocity:0,grounded:true,buffer:0});enter('collapse','extreme-cleared');}
+      return;
+    }
+    e.visualHeight=p.height;e.pose+=dt*(e.phase==='payoff'?1+e.time*8:1);
+    e.sample+=dt;
+    if(e.sample>=1/30){e.sample-=1/30;if(e.history.length<240)e.history.push([e.visualHeight,e.cactusZ,e.visualZ,e.pose]);}
+    if(e.phase==='rewind'){e.caption='REWIND ◀◀';return;}
+    const times=e.phase==='payoff'?[0,.48,.86,1.15]:[0,1.6,3,4,4.8,5.45];
+    let cue=0;for(let i=0;i<times.length;i++)if(e.time>=times[i])cue=i;
+    if(cue!==e.cue){e.cue=cue;e.caption=cue===1?'Click harder!':'Click it!';
+      audio.announce(cue===1?'click-harder':'click-it',e.phase==='payoff'?1.15+cue*.16:1+cue*.055);}
   }
   function finishRun(reason) {
     if(s.mode!=='running' || s.reported) return;
@@ -348,14 +411,17 @@
     if(value && typeof value==='object') {Object.values(value).forEach(freeze);Object.freeze(value);}return value;
   };
   function snapshot() {
+    // v4: finalInput aliases extremeCleared. height/playerHeight remain simulation
+    // state; extreme.visualHeight is the backwards presentation during rewind.
+    // The bounded tape itself is private; historyFrames exposes only its size.
     const next=s.obstacles.find(o=>!o.resolved);
     return freeze({
-      version:3,health:s.health,maxHealth:s.maxHealth,recovery:s.recovery,lap:s.lap,variant:s.variant,multiplier:s.multiplier,lapEarned:s.lapEarned,sessionEarned:s.earned,lapScore:s.lapScore,banked:s.banked,impact:s.impact,burst:s.burst,
+      version:4,health:s.health,maxHealth:s.maxHealth,recovery:s.recovery,lap:s.lap,variant:s.variant,multiplier:s.multiplier,lapEarned:s.lapEarned,sessionEarned:s.earned,lapScore:s.lapScore,banked:s.banked,impact:s.impact,burst:s.burst,
       effectCounts:{impacts:s.effects.length,bursts:s.effects.filter(e=>e.big).length,transitions:s.transitions.length},mode:s.mode,scene:s.scene,sceneTime:s.sceneTime,success:s.success,target:s.target,
       earned:s.earned,fallback:s.fallback,transitions:s.transitions.map(t=>({...t})),
       simTime:s.simTime,beat:s.beat,playerHeight:s.player.height,player:{...s.player},
       nextTTC:next?next.z/s.speed:null,spawnIn:s.nextSpawn,score:s.score,combo:s.combo,echoes:s.echoes,
-      projectionBlend:s.projectionBlend,extrusion:s.extrusion,worldRoll:s.worldRoll,morph:s.morph,finalInput:s.finalInput,finalJumpTime:s.finalJumpTime,finalJumpSerial:s.finalJumpSerial,waitingForFinalInput:s.scene==='finale'&&!s.finalInput,cascadeCount:s.cascadeCount,
+      projectionBlend:s.projectionBlend,extrusion:s.extrusion,worldRoll:s.worldRoll,morph:s.morph,finalInput:s.finalInput,finalJumpTime:s.finalJumpTime,finalJumpSerial:s.finalJumpSerial,waitingForFinalInput:false,extremeCleared:s.extremeCleared,inputCount:s.inputCount,extreme:s.extreme?{phase:s.extreme.phase,phaseTime:s.extreme.time,cueIndex:s.extreme.cue,contact:s.extreme.contact,height:s.player.height,visualHeight:s.extreme.visualHeight,targetHeight:s.extreme.targetHeight,ttc:s.extreme.ttc,acceptedPresses:s.extreme.acceptedPresses,progress:s.extreme.progress,cleared:s.extreme.cleared,rewindPosition:s.extreme.rewindPosition,caption:s.extreme.caption,cactusZ:s.extreme.cactusZ,historyFrames:s.extreme.history.length}:null,cascadeCount:s.cascadeCount,
       entityCounts:{obstacles:s.obstacles.length,monuments:s.monuments.length,windows:s.windows.length,towers:s.city.length,echoes:s.echoes,effects:s.effects.length,transitions:s.transitions.length,polygons:renderer.stats.polygons},
       obstacles:s.obstacles.map(o=>({...o})),completion:s.completion,reported:s.reported,
       debugAssisted:s.debugAssisted,reducedMotion,paused,run:s.run,previousBest:s.previousBest,
@@ -368,6 +434,7 @@
   }
   const debug={get state(){return snapshot();}};
   if(debugMode) {
+    debug.skipToExtreme=()=>{if(s.mode==='idle')reset(true);if(s.mode!=='running')return snapshot();s.debugAssisted=true;s.extrusion=1;s.projectionBlend=1;enter('extreme');bankState();return snapshot();};
     // Accelerated inspection only; no scoring shortcuts, no fabricated clear/landing.
     debug.advance=seconds=>{
       s.debugAssisted=true;bankState();

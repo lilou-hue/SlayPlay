@@ -1,4 +1,4 @@
-const CACHE_NAME = 'slayplay-arcade-v40';
+const CACHE_NAME = 'slayplay-arcade-v41';
 
 const PRECACHE_URLS = [
   '/arcade/',
@@ -115,23 +115,29 @@ const PRECACHE_URLS = [
   '/arcade/no-internet/audio.js',
   '/arcade/no-internet/styles.css',
   // Versioned HTML references bypass static assets held by an older worker.
-  '/arcade/no-internet/game.js?v=40',
-  '/arcade/no-internet/renderer.js?v=40',
-  '/arcade/no-internet/art.js?v=40',
-  '/arcade/no-internet/audio.js?v=40',
-  '/arcade/no-internet/styles.css?v=40',
+  '/arcade/no-internet/game.js?v=41',
+  '/arcade/no-internet/renderer.js?v=41',
+  '/arcade/no-internet/art.js?v=41',
+  '/arcade/no-internet/audio.js?v=41',
+  '/arcade/no-internet/styles.css?v=41',
 ];
 
 // This optional pack has a procedural runtime fallback. Never block arcade updates on it.
 const OPTIONAL_PAINTED_URLS = [
   '/arcade/no-internet/assets/painted/manifest.json',
-  '/arcade/no-internet/assets/painted/manifest.json?v=40',
+  '/arcade/no-internet/assets/painted/manifest.json?v=41',
   '/arcade/no-internet/assets/painted/dino-atlas.webp',
-  '/arcade/no-internet/assets/painted/dino-atlas.webp?v=40',
+  '/arcade/no-internet/assets/painted/dino-atlas.webp?v=41',
   '/arcade/no-internet/assets/painted/props-atlas.webp',
-  '/arcade/no-internet/assets/painted/props-atlas.webp?v=40',
+  '/arcade/no-internet/assets/painted/props-atlas.webp?v=41',
   '/arcade/no-internet/assets/painted/valley.webp',
-  '/arcade/no-internet/assets/painted/valley.webp?v=40',
+  '/arcade/no-internet/assets/painted/valley.webp?v=41',
+];
+
+// Speech is optional: a failed clip must not block the core offline update.
+const OPTIONAL_EXTREME_AUDIO_URLS = [
+  '/arcade/no-internet/assets/audio/extreme/click-it.wav?v=41',
+  '/arcade/no-internet/assets/audio/extreme/click-harder.wav?v=41',
 ];
 
 const NETWORK_FIRST_HOSTS = [
@@ -158,7 +164,7 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME)
       .then((cache) => Promise.all([
         cache.addAll(PRECACHE_URLS),
-        Promise.all(OPTIONAL_PAINTED_URLS.map((url) => cachePaintedAsset(cache, url))),
+        Promise.all([...OPTIONAL_PAINTED_URLS,...OPTIONAL_EXTREME_AUDIO_URLS].map((url) => cachePaintedAsset(cache, url))),
       ]))
       .then(() => self.skipWaiting())
   );

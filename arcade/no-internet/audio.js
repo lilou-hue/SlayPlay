@@ -5,61 +5,165 @@
   class DinoAudio {
     constructor(muted) {
       this.muted = muted; this.context = null; this.voices = new Set();
+      this.epoch=0;this.wantPlaying=false;this.pendingFarts=0;this.fartCount=0;this.fartsPlayed=0;this.speechCount=0;this.fartVoices=[];this.speechVoices=[];this.clips={};this.clipStatus='unloaded';
       this.scene = ''; this.step = 0; this.origin = 0; this.failed = false;
     }
-    async unlock() {
-      if (this.muted || this.failed) return;
-      try {
-        if (!this.context) {
-          const Context = window.AudioContext || window.webkitAudioContext;
-          if (!Context) { this.failed = true; return; }
-          const a = this.context = new Context();
-          this.master = a.createGain(); this.master.gain.value = .42;
-          const compressor = a.createDynamicsCompressor();
-          compressor.threshold.value = -20; compressor.knee.value = 20; compressor.ratio.value = 5;
-          this.master.connect(compressor); compressor.connect(a.destination);
-          this.noise = a.createBuffer(1,a.sampleRate*.3,a.sampleRate);
-          const data = this.noise.getChannelData(0); let seed = 127;
-          for(let i=0;i<data.length;i++) { seed = (Math.imul(seed,1664525)+1013904223)>>>0; data[i]=(seed/4294967296)*2-1; }
-        }
-        if (this.context.state === 'suspended') await this.context.resume();
-        this.scene = '';
-      } catch { this.failed = true; }
+    unlock() {
+      if(this.muted || this.failed)return Promise.resolve();
+      this.wantPlaying=true;
+      if(this.unlockPromise && this.unlockEpoch===this.epoch)return this.unlockPromise;
+      const epoch=this.epoch;this.unlockEpoch=epoch;
+      this.unlockPromise=(async()=>{
+        try {
+          if(!this.context) {
+            const Context=window.AudioContext||window.webkitAudioContext;
+            if(!Context){this.failed=true;return;}
+            const a=this.context=new Context();
+            this.master=a.createGain();this.master.gain.value=.42;
+            const compressor=a.createDynamicsCompressor();
+            compressor.threshold.value=-20;compressor.knee.value=20;compressor.ratio.value=5;
+            this.master.connect(compressor);compressor.connect(a.destination);
+            this.music=a.createGain();this.music.connect(this.master);
+            this.fartBus=a.createGain();this.fartBus.connect(this.master);
+            this.noise=a.createBuffer(1,a.sampleRate*.3,a.sampleRate);
+            const data=this.noise.getChannelData(0);let seed=127;
+            for(let i=0;i<data.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;data[i]=seed/2147483648-1;}
+            this.makeFarts();this.loadClips();
+          }
+          await this.setPlaying(true);
+          if(epoch!==this.epoch || this.muted)return;
+          this.scene='';
+          const count=this.pendingFarts;this.pendingFarts=0;
+          for(let i=0;i<count;i++)this.playFart();
+        } catch {if(epoch===this.epoch){this.failed=true;this.pendingFarts=0;}}
+      })().finally(()=>{if(this.unlockEpoch===epoch)this.unlockPromise=null;});
+      return this.unlockPromise;
     }
-    stopVoices() {
-      for(const voice of this.voices) { try { voice.stop(); } catch { /* Already ended. */ } }
-      this.voices.clear();
+    makeFarts() {
+      const a=this.context;this.fartBuffers=[];this.reverseFarts=[];
+      for(let v=0;v<5;v++) {
+        const b=a.createBuffer(1,Math.floor(a.sampleRate*(.24+v*.027)),a.sampleRate),d=b.getChannelData(0);
+        let seed=47+v*97,phase=0,low=0,slow=0;
+        for(let i=0;i<d.length;i++) {
+          const t=i/a.sampleRate,u=i/d.length;
+          seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+          const noise=seed/2147483648-1;low+=.24*(noise-low);slow+=.035*(noise-slow);
+          phase+=2*Math.PI*(105+v*9)*(1-u*.75)/a.sampleRate;
+          const flutter=.45+.55*Math.pow(Math.sin(t*(45+v*4)+Math.sin(t*71)*1.5),2);
+          const buzz=Math.tanh(Math.sin(phase)*3)*.36*flutter;
+          const splat=(low-slow)*1.5*flutter;
+          const bubble=Math.sin(2*Math.PI*(420*t-240*t*t))*Math.pow(Math.max(0,Math.sin(t*93+v)),14)*.22;
+          d[i]=Math.max(-.82,Math.min(.82,(buzz+splat+bubble)*Math.min(1,t/.006)*Math.pow(1-u,1.3)));
+        }
+        this.fartBuffers.push(b);this.reverseFarts.push(this.reversed(b));
+      }
+    }
+    reversed(buffer) {
+      const b=this.context.createBuffer(buffer.numberOfChannels,buffer.length,buffer.sampleRate);
+      for(let c=0;c<b.numberOfChannels;c++)b.getChannelData(c).set(buffer.getChannelData(c).slice().reverse());
+      return b;
+    }
+    async loadClips() {
+      if(this.clipStatus!=='unloaded')return;
+      this.clipStatus='loading';
+      await Promise.all(['click-it','click-harder'].map(async name=>{
+        const controller=new AbortController();let timer;
+        try {
+          const buffer=await Promise.race([(async()=>{
+            const r=await fetch('assets/audio/extreme/'+name+'.wav?v=41',{signal:controller.signal});
+            if(!r.ok)throw new Error('speech unavailable');
+            const bytes=await r.arrayBuffer();if(bytes.byteLength>200000)throw new Error('speech too large');
+            return this.context.decodeAudioData(bytes);
+          })(),new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('speech timeout'));},4500);})]);
+          // Loading only fills a cache. It never starts a stale cue after pause/restart.
+          this.clips[name]=buffer;this.clips[name+'-reverse']=this.reversed(buffer);
+        } catch { /* Captions and challenge are independent of optional speech. */ }
+        finally {clearTimeout(timer);}
+      }));
+      this.clipStatus=Object.keys(this.clips).length===4?'ready':'unavailable';
+    }
+    stopVoices(all=false) {
+      for(const voice of this.voices) {
+        if(!all && voice.kind==='fart')continue;
+        try {voice.stop();} catch { /* Already ended. */ }
+        this.voices.delete(voice);
+      }
+      this.speechVoices=[];
+      if(all){this.fartVoices=[];this.fadingFart=null;}
+    }
+    setPlaying(value) {
+      this.wantPlaying=value;
+      const a=this.context;if(!a)return Promise.resolve();
+      // Serialize delayed browser resume/suspend operations. Each queued reconciliation
+      // reads the latest intent, so an old pause cannot undo a legitimate new unlock.
+      this.transport=(this.transport||Promise.resolve()).catch(()=>{}).then(()=>{
+        const playing=this.wantPlaying&&!this.muted;
+        if(playing && a.state==='suspended')return a.resume();
+        if(!playing && a.state==='running')return a.suspend();
+      });
+      return this.transport;
     }
     pause() {
-      this.stopVoices(); this.scene = '';
-      if (this.context && this.context.state === 'running') this.context.suspend().catch(()=>{});
+      this.epoch++;this.pendingFarts=0;this.stopVoices(true);this.scene='';
+      this.setPlaying(false).catch(()=>{});
     }
-    setMuted(value) { this.muted=value; if(value) this.pause(); else this.unlock(); }
+    setMuted(value) {this.muted=value;if(value)this.pause();else this.unlock();}
+    sample(buffer,kind,rate=1,volume=1) {
+      const a=this.context;
+      if(!buffer || !a || this.muted || a.state!=='running')return;
+      const list=kind==='speech'?this.speechVoices:this.fartVoices,cap=kind==='speech'?2:5;
+      if(list.length>=cap) {
+        const old=list.shift();
+        if(kind==='fart') {
+          if(this.fadingFart){try{this.fadingFart.stop();}catch{}this.voices.delete(this.fadingFart);}
+          this.fadingFart=old;old.gain.gain.cancelScheduledValues(a.currentTime);
+          old.gain.gain.setTargetAtTime(.0001,a.currentTime,.002);old.stop(a.currentTime+.008);
+        } else {try{old.stop();}catch{}this.voices.delete(old);}
+      }
+      if(this.voices.size>=40)return;
+      const o=a.createBufferSource(),g=a.createGain();o.buffer=buffer;o.playbackRate.value=rate;
+      g.gain.value=volume;o.gain=g;o.kind=kind;o.connect(g);g.connect(kind==='fart'?this.fartBus:this.master);
+      list.push(o);this.voices.add(o);
+      o.onended=()=>{this.voices.delete(o);const i=list.indexOf(o);if(i>=0)list.splice(i,1);o.disconnect();g.disconnect();};
+      o.start();return o;
+    }
+    fart() {
+      this.fartCount++;
+      if(this.muted || this.failed)return;
+      if(this.context?.state==='running'){this.playFart();return;}
+      this.pendingFarts=Math.min(5,this.pendingFarts+1);this.unlock();
+    }
+    playFart() {
+      if(this.sample(this.fartBuffers[this.fartsPlayed%5],'fart',1,.64))this.fartsPlayed++;
+    }
+    announce(name,rate=1) {
+      if(this.sample(this.clips[name],'speech',rate,1.25))this.speechCount++;
+    }
+    rewind() {
+      this.stopVoices();this.announce('click-it-reverse',.85);
+      this.sample(this.reverseFarts?.[3],'fart',.65,.7);
+    }
     tone(time,frequency,duration,volume,type='triangle',end=null) {
       const a=this.context;
-      if (!a || this.muted || a.state!=='running' || this.voices.size>=40) return;
+      if (!a || this.muted || a.state!=='running' || this.voices.size>=32) return;
       const o=a.createOscillator(), g=a.createGain();
       o.type=type; o.frequency.setValueAtTime(frequency,time);
       if(end) o.frequency.exponentialRampToValueAtTime(end,time+duration);
       g.gain.setValueAtTime(.0001,time); g.gain.exponentialRampToValueAtTime(volume,time+.006);
       g.gain.exponentialRampToValueAtTime(.0001,time+duration);
-      o.connect(g); g.connect(this.master); this.voices.add(o);
+      o.connect(g); g.connect(this.music); this.voices.add(o);
       o.onended=()=>{this.voices.delete(o);o.disconnect();g.disconnect();};
       o.start(time);o.stop(time+duration+.015);
     }
     hiss(time,duration,volume,frequency) {
       const a=this.context;
-      if(!a || this.muted || a.state!=='running' || this.voices.size>=40) return;
+      if(!a || this.muted || a.state!=='running' || this.voices.size>=32) return;
       const o=a.createBufferSource(),f=a.createBiquadFilter(),g=a.createGain();
       o.buffer=this.noise; f.type='highpass'; f.frequency.value=frequency;
       g.gain.setValueAtTime(volume,time);g.gain.exponentialRampToValueAtTime(.0001,time+duration);
-      o.connect(f);f.connect(g);g.connect(this.master);this.voices.add(o);
+      o.connect(f);f.connect(g);g.connect(this.music);this.voices.add(o);
       o.onended=()=>{this.voices.delete(o);o.disconnect();f.disconnect();g.disconnect();};
       o.start(time);o.stop(time+duration);
-    }
-    jump(plain) {
-      if (!this.context) return;
-      this.tone(this.context.currentTime+.008,plain?290:392,.065,plain?.045:.025,plain?'square':'triangle',plain?390:520);
     }
     clear(plain,scene,big=false,variant=0) {
       if(!this.context) return;
@@ -80,6 +184,10 @@
     sync(s) {
       const a=this.context;
       if(!a || this.muted || a.state!=='running')return;
+      const speaking=this.speechVoices.length>0;
+      this.music.gain.setTargetAtTime(speaking?.28:1,a.currentTime,.04);
+      this.fartBus.gain.setTargetAtTime(speaking?.48:1,a.currentTime,.025);
+      if(s.scene==='extreme'){this.scene=s.scene;return;}
       if(s.scene==='collapse') {this.scene=s.scene;return;}
       if(s.mode!=='running' || ['rupture','offline','crash','coalesce','finale','breath'].includes(s.scene)) {
         if(this.scene!==s.scene)this.stopVoices();this.scene=s.scene;return;
@@ -119,7 +227,7 @@
         }
       }
     }
-    get snapshot() { return { available:!!this.context, state:this.context?.state||'uncreated', muted:this.muted, voices:this.voices.size, failed:this.failed, transportBeat:this.context?(this.context.currentTime-this.origin)/BEAT:0 }; }
+    get snapshot() { return { available:!!this.context, state:this.context?.state||'uncreated', muted:this.muted, voices:this.voices.size, fartVoices:this.fartVoices.length+(this.fadingFart&&this.voices.has(this.fadingFart)?1:0), speechVoices:this.speechVoices.length, fartCount:this.fartCount, fartsPlayed:this.fartsPlayed, speechCount:this.speechCount, pendingFarts:this.pendingFarts, desiredPlaying:this.wantPlaying, clipStatus:this.clipStatus, failed:this.failed, transportBeat:this.context?(this.context.currentTime-this.origin)/BEAT:0 }; }
   }
   window.DinoAudio=DinoAudio;
 })();

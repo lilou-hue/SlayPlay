@@ -91,6 +91,13 @@
     }
     camera(s) {
       this.s=s;this.hero=false;
+      if(s.scene==='extreme') {
+        // Orthographic pullback holds both the actual 24-unit top and base in view.
+        // Horizontal approach uses the same cactusZ as the fixed contact test.
+        const scale=Math.min((this.h-215)/34,this.w*.65/14)*(s.reducedMotion?1:1+.12*(1-smooth(s.sceneTime/1.5)));
+        this.cam={b:0,focal:24*scale,cx:this.w*.27,cy:this.h-75};
+        this.extremeScale=scale;return;
+      }
       const b=s.projectionBlend, blend=smooth(s.sceneTime/1.2);
       const from=this.pose(s.previousScene), to=this.pose(s.scene);
       const pose=to.map((v,i)=>mix(from[i],v,blend));
@@ -127,6 +134,7 @@
       return [x*co-y*si,x*si+y*co,z];
     }
     view(p) {
+      if(this.s.scene==='extreme')return [p[2],p[1],50+p[0]];
       const d=sub(this.transform(p),this.cam.eye);
       return [dot(d,this.cam.right),dot(d,this.cam.up),dot(d,this.cam.forward)];
     }
@@ -483,7 +491,7 @@
       this.rewards(s);
     }
     palette(scene) {
-      return ({corkscrew:[245,231,203],dream:[250,208,167],desktop:[77,102,162],crash:[35,64,162],stampede:[105,205,237],coalesce:[105,205,237],finale:[105,205,237],breath:[247,247,247]})[scene] || [9,11,29];
+      return ({corkscrew:[245,231,203],dream:[250,208,167],desktop:[77,102,162],crash:[35,64,162],stampede:[105,205,237],coalesce:[105,205,237],extreme:[235,224,197],finale:[105,205,237],breath:[247,247,247]})[scene] || [9,11,29];
     }
     runway(s,style) {
       const colors={corkscrew:[[245,223,164],[231,206,144],[37,44,64]],dream:[[210,192,231],[226,211,240],[115,88,157]],
@@ -679,10 +687,44 @@
         else this.cactus(o.z,1,1,0,o.resolved?-.5:0,s.scene==='dream'?[227,115,122]:s.scene==='stampede'?[44,99,112]:[89,223,213]);
       }
     }
+    extremeWorld(s) {
+      const e=s.extreme,z=e.cactusZ*.45,k=this.extremeScale;
+      this.gameplay=true;this.layer=0;
+      this.box(0,-.2,8,4,.4,180,[217,208,174]);
+      this.layer=2;
+      const green=[67,151,105],dark=[35,106,78];
+      // One continuous cactus, not a stack of ordinary obstacles.
+      this.box(0,e.targetHeight/2,z,1.2,e.targetHeight,1.4,green);
+      this.box(0,15,z-1.7,1,1,3,dark);this.box(0,17,z-2.8,1,5,1,dark);
+      this.box(0,9,z+1.6,1,1,3,green);this.box(0,11,z+2.7,1,5,1,green);
+      this.organic(0,e.targetHeight-.5,z,1.2,1,1.4,green);
+      for(let i=1;i<12;i++)this.box(-.64,i*2,z,.08,.18,1.65,[226,239,178]);
+      const scale=Math.max(1,12/k);
+      // The echo tape is at most 240 scalar frames. Rewind samples it backwards.
+      const tape=e.history,index=e.phase==='rewind'?Math.floor((1-e.rewindPosition)*(tape.length-1)):tape.length-1;
+      if(['payoff','rewind'].includes(e.phase))for(let n=3;n>=1;n--) {
+        const frame=tape[Math.max(0,index-n*6)];
+        this.opacity=.12+(3-n)*.08;
+        this.dino(s,{y:frame[0],z:frame[2]*.45-n*.65*(e.phase==='rewind'?1-e.rewindPosition:1),scale,lod:true,color:[93,148,159]});
+      }
+      this.opacity=1;this.layer=4;this.hero=true;
+      // Feet/pose reverse too, without reversing simulation time or replaying input.
+      const presentation={...s,distance:e.pose*3,player:{...s.player,grounded:e.phase==='rewind' || e.phase==='payoff'}};
+      this.dino(presentation,{y:e.visualHeight,z:e.visualZ*.45,scale});this.hero=false;
+      for(const effect of s.effects)if(effect.puff&&effect.age<.4) {
+        this.opacity=(1-effect.age/.4)*.5;
+        this.organic(0,effect.height-.4,e.visualZ*.45-.8-effect.age*3,1,.3+effect.age*2,.5+effect.age*2,[168,144,104],true);
+      }
+      this.opacity=1;
+    }
     rewards(s) {
       // Brief, bounded world-space rings; no screen-space flashes or particle pool.
       this.layer=1;
       for(const effect of s.effects) {
+        if(effect.puff) {
+          if(effect.age<.4){this.opacity=(1-effect.age/.4)*.55;this.organic(0,(effect.height||0)+.35,effect.z-.8,1,.5+effect.age*2,.5+effect.age*3,[168,144,104],true);this.opacity=1;}
+          continue;
+        }
         const t=effect.age/1.5, radius=.6+t*(effect.big?12:3.5);
         const color=s.scene==='offline'?[135,145,148]:s.scene==='dream'?[151,98,174]:[109,210,196];
         if(t<.75)for(let i=0;i<16;i++) {
@@ -752,7 +794,8 @@
       }
       if(this.medium==='ai-gouache')this.paintedSky(c);
       this.faces.length = 0;this.cost=0;this.gameplay=false;
-      this.world(s); this.gameplayWorld(live);
+      if(live.scene==='extreme')this.extremeWorld(live);
+      else {this.world(s); this.gameplayWorld(live);}
       // Ground/decal passes avoid average-depth floor polygons cutting through feet.
       // Above-ground meshes retain stable camera-space painter ordering.
       this.faces.sort((a,b)=>a.layer-b.layer || b.depth-a.depth || a.order-b.order);
@@ -815,7 +858,7 @@
       const ease=1-Math.exp(-dt/ .18);
       this.visual.bend=mix(this.visual.bend,s.scene==='dream'?1.6+s.morph*.8:0,ease);
       this.visual.lift=mix(this.visual.lift,s.scene==='desktop'?s.morph*.24:0,ease);
-      if(s.mode!=='running')this.handoff=null;
+      if(s.mode!=='running' || s.scene==='extreme')this.handoff=null;
       let blend=this.handoff?smooth((s.simTime-this.handoff.start)/this.handoff.duration):1;
       if(this.handoff?.medium==='pixel-8'&&desired==='vector-3d'&&s.scene==='extrusion')blend=smooth((s.extrusion-.025)/.22);
       if(blend>=1)this.handoff=null;
@@ -879,10 +922,20 @@
         c.font='12px ui-monospace, monospace';c.fillText('The desktop could not contain it.',w*.09,h*.36+38);
         c.fillText('Restoring the dinosaur…',w*.09,h*.36+63);c.restore();
       }
-      if(s.scene==='finale' && !s.finalInput) {
-        // A quiet visual callback, not a new control instruction.
-        c.fillStyle='#23324b';c.textAlign='center';c.font='12px ui-monospace, monospace';
-        c.fillText('One more.',w*.5,h*.22);
+      if(s.scene==='extreme') {
+        const ex=s.extreme,k=this.extremeScale,top=this.cam.cy-ex.targetHeight*k;
+        c.save();c.textAlign='center';
+        c.fillStyle='#fff8e8';c.fillRect(0,h-65,w,65);
+        c.fillStyle='#263c3b';c.font='bold '+(w<450?11:14)+'px ui-monospace, monospace';
+        c.fillText('MASH SPACE / TAP TO CLIMB • MISS = GAME OVER',w/2,h-43);
+        c.font='bold 18px ui-monospace, monospace';
+        c.fillText(ex.phase==='ready'?'EXTREME · GET READY':ex.caption=== 'REWIND ◀◀'?'REWIND ◀◀':ex.caption,w/2,h-18);
+        c.strokeStyle='#b34f43';c.lineWidth=1.5;c.setLineDash([5,5]);c.beginPath();
+        c.moveTo(w*.12,top);c.lineTo(w*.88,top);c.stroke();c.setLineDash([]);
+        c.font='bold 10px ui-monospace, monospace';c.textAlign='right';c.fillText('CLEAR THIS HEIGHT',w*.9,top-7);
+        c.textAlign='left';c.fillText(ex.phase==='active'?ex.ttc.toFixed(1)+'s · '+ex.acceptedPresses+'/10 TAPS · KEEP CLIMBING':ex.phase==='payoff'?'CLEARED · FASTER!':ex.phase==='rewind'?'BACK TO THE BEGINNING':'ONE CACTUS. KEEP TAPPING.',18,110);
+        c.fillStyle='#d1d6c7';c.fillRect(18,118,w-36,4);c.fillStyle='#47866b';c.fillRect(18,118,(w-36)*ex.progress,4);
+        c.restore();
       }
       this.stats.polygons=commands;
       this.stats.maxPolygons=Math.max(this.stats.maxPolygons,commands);
