@@ -5,8 +5,9 @@
   class DinoAudio {
     constructor(muted) {
       this.muted = muted; this.context = null; this.voices = new Set();
+      this.extreme=false;this.pendingJump=null;this.jumpsPlayed=0;
       this.epoch=0;this.wantPlaying=false;this.pendingFarts=0;this.fartCount=0;this.fartsPlayed=0;this.speechCount=0;this.fartVoices=[];this.speechVoices=[];this.clips={};this.clipStatus='unloaded';
-      this.scene = ''; this.step = 0; this.origin = 0; this.failed = false;
+      this.scene = ''; this.cueRun=null;this.cueLap=null;this.cueScene='';this.entryPlayed=false;this.anticipation=false;this.arrangement=0; this.step = 0; this.origin = 0; this.failed = false;
     }
     unlock() {
       if(this.muted || this.failed)return Promise.resolve();
@@ -17,7 +18,7 @@
         try {
           if(!this.context) {
             const Context=window.AudioContext||window.webkitAudioContext;
-            if(!Context){this.failed=true;return;}
+            if(!Context){this.failed=true;this.pendingFarts=0;this.pendingJump=null;return;}
             const a=this.context=new Context();
             this.master=a.createGain();this.master.gain.value=.42;
             const compressor=a.createDynamicsCompressor();
@@ -34,8 +35,10 @@
           if(epoch!==this.epoch || this.muted)return;
           this.scene='';
           const count=this.pendingFarts;this.pendingFarts=0;
-          for(let i=0;i<count;i++)this.playFart();
-        } catch {if(epoch===this.epoch){this.failed=true;this.pendingFarts=0;}}
+          if(this.extreme)for(let i=0;i<count;i++)this.playFart();
+          const jump=this.pendingJump;this.pendingJump=null;
+          if(jump!==null && !this.extreme)this.playJump(jump);
+        } catch {if(epoch===this.epoch){this.failed=true;this.pendingFarts=0;this.pendingJump=null;}}
       })().finally(()=>{if(this.unlockEpoch===epoch)this.unlockPromise=null;});
       return this.unlockPromise;
     }
@@ -70,7 +73,7 @@
         const controller=new AbortController();let timer;
         try {
           const buffer=await Promise.race([(async()=>{
-            const r=await fetch('assets/audio/extreme/'+name+'.wav?v=41',{signal:controller.signal});
+            const r=await fetch('assets/audio/extreme/'+name+'.wav?v=42',{signal:controller.signal});
             if(!r.ok)throw new Error('speech unavailable');
             const bytes=await r.arrayBuffer();if(bytes.byteLength>200000)throw new Error('speech too large');
             return this.context.decodeAudioData(bytes);
@@ -84,7 +87,7 @@
     }
     stopVoices(all=false) {
       for(const voice of this.voices) {
-        if(!all && voice.kind==='fart')continue;
+        if(!all && ['fart','jump'].includes(voice.kind))continue;
         try {voice.stop();} catch { /* Already ended. */ }
         this.voices.delete(voice);
       }
@@ -104,8 +107,14 @@
       return this.transport;
     }
     pause() {
-      this.epoch++;this.pendingFarts=0;this.stopVoices(true);this.scene='';
+      this.epoch++;this.pendingFarts=0;this.pendingJump=null;this.stopVoices(true);this.scene='';
       this.setPlaying(false).catch(()=>{});
+    }
+    setExtreme(value) {
+      if(this.extreme===value)return;
+      this.extreme=value;this.pendingFarts=0;this.pendingJump=null;
+      // Stage-local samples (including reverse speech/fart) cannot cross the exit.
+      this.stopVoices(true);
     }
     setMuted(value) {this.muted=value;if(value)this.pause();else this.unlock();}
     sample(buffer,kind,rate=1,volume=1) {
@@ -128,18 +137,22 @@
       o.start();return o;
     }
     fart() {
+      if(!this.extreme)return;
       this.fartCount++;
       if(this.muted || this.failed)return;
       if(this.context?.state==='running'){this.playFart();return;}
       this.pendingFarts=Math.min(5,this.pendingFarts+1);this.unlock();
     }
     playFart() {
-      if(this.sample(this.fartBuffers[this.fartsPlayed%5],'fart',1,.64))this.fartsPlayed++;
+      if(!this.extreme)return;
+      if(this.sample(this.fartBuffers?.[this.fartsPlayed%5],'fart',[1,.9,1.08,1,.96][this.fartsPlayed%5],.64))this.fartsPlayed++;
     }
     announce(name,rate=1) {
+      if(!this.extreme)return;
       if(this.sample(this.clips[name],'speech',rate,1.25))this.speechCount++;
     }
     rewind() {
+      if(!this.extreme)return;
       this.stopVoices();this.announce('click-it-reverse',.85);
       this.sample(this.reverseFarts?.[3],'fart',.65,.7);
     }
@@ -153,7 +166,7 @@
       g.gain.exponentialRampToValueAtTime(.0001,time+duration);
       o.connect(g); g.connect(this.music); this.voices.add(o);
       o.onended=()=>{this.voices.delete(o);o.disconnect();g.disconnect();};
-      o.start(time);o.stop(time+duration+.015);
+      o.start(time);o.stop(time+duration+.015);return o;
     }
     hiss(time,duration,volume,frequency) {
       const a=this.context;
@@ -165,12 +178,32 @@
       o.onended=()=>{this.voices.delete(o);o.disconnect();f.disconnect();g.disconnect();};
       o.start(time);o.stop(time+duration);
     }
+    jump(plain) {
+      if(this.extreme || this.muted || this.failed)return;
+      if(this.context?.state==='running'){this.playJump(plain);return;}
+      // Only the pending launch, never airborne input spam; pause/reset/mute cancel it.
+      this.pendingJump=plain;this.unlock();
+    }
+    playJump(plain) {
+      if(!this.context || this.extreme)return;
+      const voice=this.tone(this.context.currentTime+.008,plain?290:392,.065,plain?.045:.025,plain?'square':'triangle',plain?390:520);
+      if(voice){voice.kind='jump';this.jumpsPlayed++;}
+    }
     clear(plain,scene,big=false,variant=0) {
       if(!this.context) return;
       const t=this.context.currentTime+.008;
       const note=({track:587,corkscrew:740,dream:659,desktop:880,stampede:440})[scene]||587;
       this.tone(t,plain?520:note,.10,.04,'triangle');
       if(!plain) this.tone(t+.09,note*1.5,.22,.035,scene==='desktop'?'triangle':'sine');
+      // A distinct landing cadence per medium, below the existing music headroom.
+      // Offline keeps its single dry beep; these are earned accents, never input rewards.
+      if(!plain) {
+        if(scene==='track')this.tone(t,110,.14,.075,'sine',55);
+        else if(scene==='corkscrew'){this.hiss(t,.045,.035,2200);this.tone(t+.035,185,.09,.05,'triangle',92.5);}
+        else if(scene==='dream')this.tone(t+.16,note*.75,.48,.025,'sine');
+        else if(scene==='desktop')this.tone(t+.045,note*2,.045,.018,'square');
+        else if(scene==='stampede'){this.tone(t,98,.19,.085,'sine',49);this.hiss(t+.025,.07,.03,1700);}
+      }
       if(big)for(const [i,ratio] of [1,1.25,1.5,2].entries())
         this.tone(t+i*.045,note*ratio*(variant===2?.5:1),.32,.035,'sine');
     }
@@ -182,6 +215,12 @@
       for(const f of [146.83,220,293.66,369.99])this.tone(t,f,1.1,.055,'triangle');
     }
     sync(s) {
+      // Cue ownership follows actual gameplay entries, not the transport's scene
+      // reset on mute/pause/unlock. Resuming must resync the beat, not replay a drop.
+      if(this.cueRun!==s.run || this.cueLap!==s.lap || this.cueScene!==s.scene) {
+        this.cueRun=s.run;this.cueLap=s.lap;this.cueScene=s.scene;
+        this.entryPlayed=false;this.anticipation=false;
+      }
       const a=this.context;
       if(!a || this.muted || a.state!=='running')return;
       const speaking=this.speechVoices.length>0;
@@ -198,9 +237,27 @@
       if(changed || Math.abs((a.currentTime-this.origin)-s.simTime)>.18) {
         if(changed)this.stopVoices();this.scene=s.scene;
         this.origin=a.currentTime-s.simTime;this.step=Math.ceil(s.simTime/(BEAT/2));
-        if(changed && ['extrusion','stampede'].includes(s.scene)) {
+      }
+      const duration=({track:14,corkscrew:11,dream:12,desktop:11,stampede:16})[s.scene];
+      const progress=duration?Math.min(1,Math.max(s.sceneTime/duration,s.success/Math.max(1,s.target))):0;
+      // Two finite arrangement lifts, including on lap one. Later laps add at most one.
+      const drive=['track','corkscrew','desktop','stampede'].includes(s.scene);
+      this.arrangement=drive?Math.min(2,(progress>.45?1:0)+(progress>.78?1:0)+(s.lap>1&&s.combo>=3?1:0)):0;
+      if(duration && progress>.78 && s.success>0 && !this.anticipation) {
+        this.anticipation=true;
+        const t=a.currentTime+.012,root=({track:146.83,corkscrew:185,dream:164.81,desktop:220,stampede:110})[s.scene];
+        // A short pickup leaves space for the next scene, especially the silent crash.
+        for(let i=0;i<3;i++)this.tone(t+i*BEAT/4,root*[2,3,4][i],s.scene==='dream'?.3:.09,s.scene==='dream'?.018:.025,'sine');
+      }
+      if(!this.entryPlayed) {
+        this.entryPlayed=true;
+        if(['extrusion','stampede'].includes(s.scene)) {
           const downbeat=this.origin+Math.ceil(s.simTime/BEAT)*BEAT;
-          this.tone(Math.max(a.currentTime+.005,downbeat),155,.48,.28,'sine',38);
+          this.tone(Math.max(a.currentTime+.005,downbeat),155,.26,.24,'sine',38);
+        } else if(['track','corkscrew','desktop'].includes(s.scene)) {
+          const t=a.currentTime+.008,note=({track:146.83,corkscrew:185,desktop:220})[s.scene];
+          this.tone(t,note,.16,.06,'triangle',note*.5);
+          this.tone(t+.06,note*4,.12,.025,s.scene==='desktop'?'square':'sine');
         }
       }
       let scheduled=0;
@@ -210,12 +267,21 @@
         const variation=s.variant||0;
         const bass=[73.42,73.42,87.31,65.41][(Math.floor(n/8)+variation)%4];
         if(variation && n%4===variation)this.tone(t,bass*(variation===1?8:6),BEAT*.6,.022,'sine');
-        if(n%(dream?8:2)===0)this.tone(t,132,.18,dream?.15:.27,'sine',43);
+        // Shorter pitched kick and a delayed bass attack separate their transients,
+        // rather than making the master louder. Dream stays in half-time.
+        if(n%(dream?8:2)===0)this.tone(t,dream?132:158,dream?.18:.135,dream?.15:.24,'sine',43);
         if(n%(dream?16:8)===(dream?8:4)) {
           this.hiss(t,dream?.18:.13,dream?.035:.09,1300);this.tone(t,175,.08,.045,'triangle');
         }
         if(!dream || n%4===2)this.hiss(t,.025,n%2?.025:.018,6500);
-        if(n%(dream?4:2)===0)this.tone(t,bass*(n%8===6?2:1),desk?.10:BEAT*(dream?1.5:.7),.085,'triangle');
+        if(n%(dream?4:2)===0)this.tone(t+(dream?0:.032),bass*(n%8===6?2:1),desk?.10:BEAT*(dream?1.5:.52),.078,'triangle');
+        if(drive && this.arrangement>0 && n%8===5)this.tone(t+.018,bass*2,.085,.045,'triangle');
+        if(drive && this.arrangement===2 && n%8===7) {
+          this.tone(t+.02,bass,.09,.055,'triangle');
+          this.hiss(t+BEAT/4,.022,.018,7200);
+        }
+        if(s.scene==='corkscrew' && n%8===6)this.tone(t,220,.07,.035,'triangle',110);
+        if(desk && n%8===2)this.tone(t,bass*8,.035,.012,'square');
         if(n%8===0)for(const ratio of [2,2.4,3])this.tone(t,bass*ratio,BEAT*(dream?6:3.1),dream?.038:.025,'sine');
         if(dream && n%4===0)this.tone(t,bass*[4,6,4.8,3][Math.floor(n/4)%4],.7,.038,'sine');
         else if(n%4===3 || (s.scene==='corkscrew' && n%2===1))this.tone(t,bass*[4,6,4.8,3][Math.floor(n/4)%4],desk?.065:.16,.025,'triangle');
@@ -227,7 +293,7 @@
         }
       }
     }
-    get snapshot() { return { available:!!this.context, state:this.context?.state||'uncreated', muted:this.muted, voices:this.voices.size, fartVoices:this.fartVoices.length+(this.fadingFart&&this.voices.has(this.fadingFart)?1:0), speechVoices:this.speechVoices.length, fartCount:this.fartCount, fartsPlayed:this.fartsPlayed, speechCount:this.speechCount, pendingFarts:this.pendingFarts, desiredPlaying:this.wantPlaying, clipStatus:this.clipStatus, failed:this.failed, transportBeat:this.context?(this.context.currentTime-this.origin)/BEAT:0 }; }
+    get snapshot() { return { available:!!this.context, state:this.context?.state||'uncreated', muted:this.muted, arrangement:this.arrangement, voices:this.voices.size, fartVoices:this.fartVoices.length+(this.fadingFart&&this.voices.has(this.fadingFart)?1:0), speechVoices:this.speechVoices.length, jumpsPlayed:this.jumpsPlayed, pendingJump:this.pendingJump!==null, fartCount:this.fartCount, fartsPlayed:this.fartsPlayed, speechCount:this.speechCount, pendingFarts:this.pendingFarts, desiredPlaying:this.wantPlaying, clipStatus:this.clipStatus, failed:this.failed, transportBeat:this.context?(this.context.currentTime-this.origin)/BEAT:0 }; }
   }
   window.DinoAudio=DinoAudio;
 })();

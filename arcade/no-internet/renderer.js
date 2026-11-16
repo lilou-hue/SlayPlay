@@ -269,15 +269,36 @@
       this.cost+=facets.length+1;
       this.faces.push({points:hull,facets:facets.sort((a,b)=>b.depth-a.depth),color:facets[0].color,depth:centerDepth,layer:this.layer,order:this.faces.length,organic:true,outline,opacity:this.opacity??1,material:color.join(',')});
     }
+    landingScale(s) {
+      const t=1-clamp(s.impact/.32);
+      // Feet/atlas anchors stay fixed: a quick compression, then a smaller recovery.
+      return 1-Math.sin(t*Math.PI*2)*(1-t)*.24*(s.reducedMotion?.35:1);
+    }
+    clearWave(s,z) {
+      let pulse=0;
+      for(const effect of s.effects) {
+        if(effect.puff)continue;
+        const age=effect.age-Math.max(0,z)/70;
+        if(age>0 && age<.55)pulse=Math.max(pulse,Math.sin(age/.55*Math.PI)*(effect.big?1:.78));
+      }
+      return pulse*(s.reducedMotion?.25:1);
+    }
+    build(s) {
+      const duration=({track:14,corkscrew:11,dream:12,desktop:11,stampede:16})[s.scene];
+      if(!duration || !s.success)return 0;
+      const progress=Math.max(s.sceneTime/duration,s.success/Math.max(1,s.target));
+      return smooth((progress-.55)/.45)*(s.reducedMotion?.25:1);
+    }
     drawnDino(s,o={}) {
       if(this.cost>=(this.gameplay?2600:this.sceneryLimit))return;
       const ink=this.medium==='ink-comic',k=o.scale||1,x=o.x||0,z=o.z||0,y=o.y??s.player.height;
-      const squash=o.lod?1:1-Math.sin(clamp(s.impact/.32)*Math.PI)*.18;
+      const recoil=o.boost||0;
+      const squash=o.lod?1:this.landingScale(s)*(1+recoil*.23);
       const color=this.hero&&s.recovery>0?[231,144,69]:(o.color||(ink?[245,231,200]:[65,200,142]));
       const accent=ink?[210,57,55]:[255,149,61],dark=ink?[28,25,31]:[29,47,72];
-      const run=s.player.grounded?Math.sin(s.distance*3.8)*.16:.14;
+      const run=recoil?recoil*.65:(s.player.grounded?Math.sin(s.distance*3.8)*.16:.14);
       let part=0;
-      const ball=(px,py,pz,sx,sy,sz,c=color)=>this.organic(x+px*k,y+py*k*squash,z+pz*k,sx*k/squash,sy*k*squash,sz*k,c,!!o.lod,![3,5].includes(part++));
+      const ball=(px,py,pz,sx,sy,sz,c=color)=>this.organic(x+px*k,y+py*k*squash,z+(pz-recoil*py*.12)*k,sx*k/squash,sy*k*squash,sz*k/squash,c,!!o.lod,![3,5].includes(part++));
       if(o.lod) {
         // Near pack members retain the hero's neck and articulated feet. At distance,
         // merge hidden joints, not head/body proportions, leaving room for the city.
@@ -342,15 +363,18 @@
         const worldIndex=i+Math.floor(s.sceneDistance/8);
         const z=5+i*8-s.sceneDistance%8,x=side*(7.2+(worldIndex%3)*2.1),size=(3.3+(worldIndex%4)*.8)*smooth((z-1)/8);
         const names=['mushroom','cactus','boulder','arch'];
-        this.sprite(this.art.frames[names[(worldIndex+s.variant+(side>0?1:0))%4]],x,0,z,size,size);
+        const breath=this.clearWave(s,z)*.17+this.build(s)*.018*Math.sin(s.beat*Math.PI-z*.09);
+        // Breathe the actual painted cutouts, not a synthetic replacement or glow pass.
+        this.sprite(this.art.frames[names[(worldIndex+s.variant+(side>0?1:0))%4]],x,0,z,size*(1-breath*.35),size*(1+breath));
         if(worldIndex%4===0)this.sprite(this.art.frames.mushroom,side*(15+worldIndex%9),0,z+9,size*2.2,size*2.2);
       }
     }
     dino(s, options={}) {
-      if(this.medium==='pixel-8') {this.pixelSprite(Math.floor(s.distance*2)%2?'runA':'runB',options.x||0,options.y??s.player.height,options.z||0,1.9*(options.scale||1),2.2*(options.scale||1));return;}
+      const landing=options.lod?1:this.landingScale(s);
+      if(this.medium==='pixel-8') {this.pixelSprite(Math.floor(s.distance*2)%2?'runA':'runB',options.x||0,options.y??s.player.height,options.z||0,1.9*(options.scale||1)/landing,2.2*(options.scale||1)*landing);return;}
       if(this.medium==='ai-gouache') {
         const frame=!s.player.grounded?'jump':s.mode==='idle'?'idle':Math.floor(s.distance*2)%2?'runA':'runB';
-        this.sprite(this.art.frames[frame],options.x||0,options.y??s.player.height,options.z||0,2.6*(options.scale||1),3.1*(options.scale||1));return;
+        this.sprite(this.art.frames[frame],options.x||0,options.y??s.player.height,options.z||0,2.6*(options.scale||1)/landing,3.1*(options.scale||1)*landing);return;
       }
       if(['ink-comic','cel-cartoon','gouache-fallback'].includes(this.medium)){this.drawnDino(s,options);return;}
       const ext = mix(.035, 1, smooth(s.extrusion));
@@ -358,7 +382,7 @@
       const y = options.y ?? s.player.height, run = s.player.grounded ? Math.sin(s.distance * 3.8) * .17 : .10;
       const lean = s.player.stumble > 0 ? -.12 : 0;
       const scale=options.scale || (s.scene==='dream'?1+s.morph*.10:1);
-      const squash=options.lod?1:1-Math.sin(clamp(s.impact/.32)*Math.PI)*.15;
+      const squash=options.lod?1:this.landingScale(s);
       let index=0;
       const part = (x,py,z,sx,sy,sz,c=color) => {
         const split=options.fragment||0, n=index++;
@@ -418,7 +442,8 @@
         const color = [247,247,247].map((n,j) => mix(n,(i%2 ? [34,38,65] : [40,44,72])[j],e));
         this.box(0,ripple-.10,z,width,.20,3.015,color);
         if (e > .02) {
-          for (const side of [-1,1]) this.box(side*width*.5,ripple+.015,z,.045,.035,3.02,[103,224,233]);
+          const light=this.clearWave(s,z)+this.build(s)*.18*(.5+.5*Math.sin(z*.55-s.beat*Math.PI*2));
+          for (const side of [-1,1]) this.box(side*width*.5,ripple+.015,z,.045+light*.12,.035,3.02,[103+light*90,224,233-light*65]);
           // One sparse centre dash, not a wallpaper grid.
           if (i%2 === 0) this.box(0,ripple+.018,z,.06,.025,.75,[116,123,153]);
         }
@@ -460,19 +485,20 @@
         // Broad folded fins open with the first drop, leaving the central corridor clear.
         for (let i=0;i<7;i++) for (const side of [-1,1]) {
           const zf = 8+i*8 - (s.distance*.35)%8, x = side*(7+i*.35);
-          const h = (5+(i%3)*4)*e;
-          this.polygon([[x,0,zf-3],[x+side*7,h,zf+2],[x+side*3,0,zf+5]],[66,51,116],.8+i*.05);
+          const wave=this.clearWave(s,zf);
+          const h = (5+(i%3)*4)*e*(1+wave*.26);
+          this.polygon([[x,0,zf-3],[x+side*7,h,zf+2],[x+side*3,0,zf+5]],[66+wave*45,51+wave*65,116+wave*55],.8+i*.05);
           this.polygon([[x,0,zf-3],[x+side*7,h,zf+2],[x+side*9,0,zf-1]],[37,33,77]);
         }
         for (const m of s.monuments) {
           // Monumental scenery recedes before it can engulf the near camera/corridor.
-          const grow = smooth(m.age / 1.0)*smooth((m.z-2)/10), h = m.scale * grow;
+          const wave=this.clearWave(s,m.z),grow = smooth(m.age / 1.0)*smooth((m.z-2)/10), h = m.scale * grow*(1+wave*.18);
           if(h<.05)continue;
           const x = m.side*(5.5+h*.4);
           this.cactus(m.z,1,h,x,-.1,m.side < 0 ? [145,105,225] : [72,169,186],m.side*.12*grow);
           // Later laps unfold paired arches, with the same clear central corridor.
           const unfold=s.variant?smooth(m.age/1.4):0;
-          this.box(x*.5,h*.95,m.z,Math.abs(x),.16,.45,[174,233,241],m.side*unfold*.25);
+          this.box(x*.5,h*.95,m.z,Math.abs(x),.16+wave*.25,.45,[174+wave*55,233,241-wave*60],m.side*unfold*.25);
           if(s.variant) {
             this.cactus(m.z+2,1,h*.72,-x,-.1,[94,189,183],-m.side*.25*unfold);
             this.box(0,h*1.15,m.z,Math.abs(x)*1.6,.32,.65,[212,191,244],Math.sin(unfold*Math.PI)*.15);
@@ -505,7 +531,8 @@
       for(let i=-5;i<26;i++) {
         const z=i*3-s.distance%3;
         this.polygon([[-wide/2,0,z-1.51],[wide/2,0,z-1.51],[wide/2,0,z+1.51],[-wide/2,0,z+1.51]],c[Math.abs(i)%2]);
-        for(const side of [-1,1])this.box(side*wide*.5,.016,z,.055,.035,3.01,c[2]);
+        const light=this.clearWave(s,z),drive=this.build(s)*(.5+.5*Math.sin(z*.6-s.beat*Math.PI*2));
+        for(const side of [-1,1])this.box(side*wide*.5,.016,z,.055+light*.14+drive*.025,.035,3.01,c[2]);
         if(style==='desktop') {
           this.box(0,.025,z+1.12,wide-.15,.03,.35,[58,88,151]);
           this.box(-1.5,.028,z-.15,1.8,.03,.11,[154,168,187]);
@@ -516,7 +543,8 @@
     }
     windowBox(x,y,z,w,h,seed=0,player=false) {
       if(this.medium==='pixel-16') {
-        this.pixelSprite(player?(Math.floor(this.s.distance*2)%2?'windowA':'windowB'):'hazard',x,y,z,w,h);
+        const landing=player?this.landingScale(this.s):1;
+        this.pixelSprite(player?(Math.floor(this.s.distance*2)%2?'windowA':'windowB'):'hazard',x,y,z,w/landing,h*landing);
         return;
       }
       this.box(x,y+h*.5,z,w,h,.20,[229,235,241]);
@@ -542,12 +570,14 @@
       for(let i=0;i<8;i++) {
         const z=6+i*8-s.sceneDistance%8;
         for(let j=0;j<8;j++) {
-          const a=j*Math.PI/4+i*(s.variant===1?-.32:s.variant===2?.25:.065),r=4.8+Math.sin(clamp(s.burst/1.5)*Math.PI)*1.8;
+          const wave=this.clearWave(s,z);
+          const a=j*Math.PI/4+i*(s.variant===1?-.32:s.variant===2?.25:.065),r=4.8+wave*1.35;
+          // One outward snap travels through the jaws after each clear, not a camera kick.
           this.layer=Math.sin(a)<-.1?-1:2;
-          this.box(Math.cos(a)*r,Math.sin(a)*r,z,3.25,.28,.50,[40,44,62],a+Math.PI/2);
+          this.box(Math.cos(a)*r,Math.sin(a)*r,z,3.25,.28+wave*.23,.50,wave>.3?[214,54,52]:[40,44,62],a+Math.PI/2);
           if(j%2===0 && i<4) {
             const t=a+.12;
-            this.polygon([[Math.cos(a-.12)*r,Math.sin(a-.12)*r,z-.25],[Math.cos(a+.12)*r,Math.sin(a+.12)*r,z-.25],[Math.cos(t)*3.65,Math.sin(t)*3.65,z+.4]],[255,239,193]);
+            this.polygon([[Math.cos(a-.12)*r,Math.sin(a-.12)*r,z-.25],[Math.cos(a+.12)*r,Math.sin(a+.12)*r,z-.25],[Math.cos(t)*(3.65+wave*.85),Math.sin(t)*(3.65+wave*.85),z+.4]],[255,239,193]);
           }
         }
       }
@@ -562,17 +592,18 @@
       if(this.medium==='ai-gouache'){this.paintedWorld(s);return;}
       // Explicit procedural fallback, never reported as generated art.
       this.layer=2;
-      for(let i=0;i<10;i++)for(const side of [-1,1])this.drawnCactus(8+i*7-s.sceneDistance%7,2+i%3,side*(6+i%3*2));
+      for(let i=0;i<10;i++)for(const side of [-1,1]){const z=8+i*7-s.sceneDistance%7;this.drawnCactus(z,(2+i%3)*(1+this.clearWave(s,z)*.17),side*(6+i%3*2));}
     }
     desktop(s) {
       for(let i=0;i<4;i++) {
-        this.windowBox(-7-i*.65,.2+i*.45,18+i*5,4.4,3.1,i);
-        this.windowBox(8+i*.55,.3+i*.9,28+i*4,4.4,3.1,i+1);
+        const left=this.clearWave(s,18+i*5),right=this.clearWave(s,28+i*4);
+        this.windowBox(-7-i*.65-left*.45,.2+i*.45+left*.8,18+i*5,4.4,3.1,i);
+        this.windowBox(8+i*.55+right*.45,.3+i*.9+right*.8,28+i*4,4.4,3.1,i+1);
       }
       for(const w of s.windows) {
         if(w.age<0)continue;
-        const pop=smooth(w.age/.35);
-        const fan=s.variant?Math.sin(w.seed*.65)*3:0;
+        const wave=this.clearWave(s,w.z),pop=smooth(w.age/.35)*(1+wave*.10);
+        const fan=(s.variant?Math.sin(w.seed*.65)*3:0)+Math.sign(w.x)*wave*.45;
         this.windowBox(w.x+fan,w.y+(1-pop)*2+(s.variant?(w.seed%3)*1.3:0),w.z,3.3*pop,2.5*pop,w.seed);
         if(s.variant===2 && w.seed%3===0)this.windowBox(w.x+fan,w.y+3,w.z+1,2.1*pop,1.6*pop,w.seed+1);
         this.layer=-1;
@@ -589,16 +620,17 @@
 
         for(const side of [-1,1]) {
           const x=side*(8+(tower.id%3)*1.5), z=tower.z;
+          const wave=this.clearWave(s,z),height=tower.height*(1-wave*.14);
           if(age>2.2) {
             box(x,.22,z,3.8,.44,4.4,[123,81,196]);
             box(x+side*.6,.9,z+.5,2.3,1.6,2.4,[255,208,88],side*.8);
           } else if(age<0) {
-            box(x,tower.height*.5,z,2.3,tower.height,2.7,[255,205,79]);
-            box(x,tower.height+.25,z,3,.5,3.3,[229,72,126]);
+            box(x,height*.5,z,2.3+wave*.45,height,2.7,[255,205,79]);
+            box(x,height+.25,z,3+wave*.45,.5,3.3,[229,72,126]);
             // Oversized candy roof and face-like windows make this a squashable cartoon city.
-            this.polygon([[x*k-1.5*k,tower.height*k,z*k+27*gather],[x*k,(tower.height+1.8)*k,z*k+27*gather],[x*k+1.5*k,tower.height*k,z*k+27*gather]],[229,72,126]);
-            for(const eye of [-1,1])box(x+eye*.5,tower.height*.7,z-1.4,.35,.65,.06,[255,250,227]);
-            for(let n=1;n<4;n++)box(x-.02,tower.height*n/4,z-1.37,1.4,.18,.05,[92,76,180]);
+            this.polygon([[x*k-1.5*k,height*k,z*k+27*gather],[x*k,(height+1.8)*k,z*k+27*gather],[x*k+1.5*k,height*k,z*k+27*gather]],[229,72,126]);
+            for(const eye of [-1,1])box(x+eye*.5,height*.7,z-1.4,.35,.65,.06,[255,250,227]);
+            for(let n=1;n<4;n++)box(x-.02,height*n/4,z-1.37,1.4,.18,.05,[92,76,180]);
           } else {
             for(let n=0;n<3;n++) {
               const flight=Math.max(0,Math.sin(clamp(age/1.7)*Math.PI));
@@ -615,7 +647,7 @@
         const row=Math.floor((i-1)/6),col=(i-1)%6;
         const delay=(row+1)*.06, jumpAge=s.simTime-s.lastJumpTime-delay;
         const waveAge=s.simTime-s.waveTime-(row+1)*.12;
-        const wave=waveAge>=0?Math.max(0,5.8*waveAge-7*waveAge*waveAge):0;
+        const wave=waveAge>=0?Math.max(0,7.2*waveAge-8.5*waveAge*waveAge)*(s.reducedMotion?.35:1):0;
         const jump=Math.max(wave,jumpAge>=0?Math.max(0,7.7*jumpAge-9*jumpAge*jumpAge):0);
         const scale=(.88+(i%3)*.045)*(1-gather*.94);
         const fan=s.variant===1?1+row*.22:1;
@@ -686,6 +718,9 @@
         if(this.medium==='pixel-16')this.windowBox(0,o.resolved?-.5:0,o.z,1.8,1.25,o.id);
         else this.cactus(o.z,1,1,0,o.resolved?-.5:0,s.scene==='dream'?[227,115,122]:s.scene==='stampede'?[44,99,112]:[89,223,213]);
       }
+      // Use the reserved gameplay budget after the hero/hazards, so the full pack
+      // cannot crowd out its earned contact ring. No extra fullscreen pass.
+      this.rewards(s,true);
     }
     extremeWorld(s) {
       const e=s.extreme,z=e.cactusZ*.45,k=this.extremeScale;
@@ -693,12 +728,19 @@
       this.box(0,-.2,8,4,.4,180,[217,208,174]);
       this.layer=2;
       const green=[67,151,105],dark=[35,106,78];
+      const surprise=smooth((e.visualHeight-15)/9),wobble=Math.sin(e.pose*18)*surprise*(s.reducedMotion?.06:.45);
       // One continuous cactus, not a stack of ordinary obstacles.
       this.box(0,e.targetHeight/2,z,1.2,e.targetHeight,1.4,green);
-      this.box(0,15,z-1.7,1,1,3,dark);this.box(0,17,z-2.8,1,5,1,dark);
-      this.box(0,9,z+1.6,1,1,3,green);this.box(0,11,z+2.7,1,5,1,green);
+      this.box(0,15,z-1.7,1,1,3,dark);this.organic(0,17+wobble,z-2.8-wobble,1,5,1,dark);
+      this.box(0,9,z+1.6,1,1,3,green);this.organic(0,11-wobble,z+2.7+wobble,1,5,1,green);
       this.organic(0,e.targetHeight-.5,z,1.2,1,1.4,green);
       for(let i=1;i<12;i++)this.box(-.64,i*2,z,.08,.18,1.65,[226,239,178]);
+      // The face stays below the target line; its jaw drops as the runner clears it.
+      for(const side of [-1,1]) {
+        this.organic(-.76,22.3,z+side*.38,.28,.55+surprise*.45,.55,[255,250,225]);
+        this.organic(-.94,22.3+surprise*.1,z+side*.38-.08,.12,.23,.21,[29,47,72]);
+      }
+      this.organic(-.78,21.1-surprise*.3,z,.22,.18+surprise*1.1,.62,[29,47,72]);
       const scale=Math.max(1,12/k);
       // The echo tape is at most 240 scalar frames. Rewind samples it backwards.
       const tape=e.history,index=e.phase==='rewind'?Math.floor((1-e.rewindPosition)*(tape.length-1)):tape.length-1;
@@ -710,29 +752,34 @@
       this.opacity=1;this.layer=4;this.hero=true;
       // Feet/pose reverse too, without reversing simulation time or replaying input.
       const presentation={...s,distance:e.pose*3,player:{...s.player,grounded:e.phase==='rewind' || e.phase==='payoff'}};
-      this.dino(presentation,{y:e.visualHeight,z:e.visualZ*.45,scale});this.hero=false;
-      for(const effect of s.effects)if(effect.puff&&effect.age<.4) {
-        this.opacity=(1-effect.age/.4)*.5;
-        this.organic(0,effect.height-.4,e.visualZ*.45-.8-effect.age*3,1,.3+effect.age*2,.5+effect.age*2,[168,144,104],true);
+      const boost=e.recoilAge<.45?Math.cos(e.recoilAge*18)*Math.exp(-e.recoilAge*7)*(s.reducedMotion?.2:1):0;
+      this.dino(presentation,{y:e.visualHeight,z:e.visualZ*.45,scale,boost});this.hero=false;
+      const puffs=e.phase==='rewind'?[e.puff]:s.effects;
+      for(const effect of puffs)if(effect && effect.age<.65) {
+        const t=effect.age/.65,bounce=s.reducedMotion?0:Math.sin(t*Math.PI)*.35;
+        this.opacity=(1-t)*.85;
+        const color=[[204,150,204],[242,185,99],[133,199,184]][effect.seed%3];
+        for(let n=0;n<3;n++) {
+          const size=(.65+Math.sin(t*Math.PI*.7)*1.1)*(n===1?1.15:.85)*scale;
+          this.organic(-.5,effect.height+(.8-n*.15-t*.45+bounce)*scale,effect.z-(.6+n*.5+t*1.5)*scale,
+            size,size,size*1.15,color);
+        }
       }
       this.opacity=1;
     }
-    rewards(s) {
+    rewards(s,groundOnly=false) {
       // Brief, bounded world-space rings; no screen-space flashes or particle pool.
       this.layer=1;
       for(const effect of s.effects) {
-        if(effect.puff) {
-          if(effect.age<.4){this.opacity=(1-effect.age/.4)*.55;this.organic(0,(effect.height||0)+.35,effect.z-.8,1,.5+effect.age*2,.5+effect.age*3,[168,144,104],true);this.opacity=1;}
-          continue;
-        }
-        const t=effect.age/1.5, radius=.6+t*(effect.big?12:3.5);
+        if(effect.puff)continue;
+        const t=effect.age/1.5, radius=.6+t*(s.reducedMotion?2:effect.big?12:5);
         const color=s.scene==='offline'?[135,145,148]:s.scene==='dream'?[151,98,174]:[109,210,196];
-        if(t<.75)for(let i=0;i<16;i++) {
+        if(groundOnly && t<.75)for(let i=0;i<16;i++) {
           const a=i*Math.PI/8,b=(i+1)*Math.PI/8;
           const p=(angle,r)=>[Math.cos(angle)*r,.055,effect.z+Math.sin(angle)*r];
-          this.polygon([p(a,radius),p(b,radius),p(b,radius+.12*(1-t)),p(a,radius+.12*(1-t))],color);
+          this.polygon([p(a,radius),p(b,radius),p(b,radius+.26*(1-t)),p(a,radius+.26*(1-t))],color);
         }
-        if(!effect.big)continue;
+        if(groundOnly || !effect.big || effect.scene!==s.scene)continue;
         this.layer=2;
         const lift=Math.sin(t*Math.PI)*(s.reducedMotion?2:4);
         if(s.scene==='desktop') {
@@ -925,6 +972,27 @@
       if(s.scene==='extreme') {
         const ex=s.extreme,k=this.extremeScale,top=this.cam.cy-ex.targetHeight*k;
         c.save();c.textAlign='center';
+        const puff=ex.phase==='rewind'?ex.puff:s.effects[s.effects.length-1];
+        if(puff && puff.age<.5) {
+          const px=clamp(this.cam.cx+puff.z*k-24,38,w-50),py=clamp(this.cam.cy-puff.height*k+22,145,h-90);
+          c.save();c.translate(px,py);c.rotate(s.reducedMotion?0:Math.sin(puff.age*9)*.12);
+          c.globalAlpha=1-puff.age/.5;c.font='bold 12px ui-monospace, monospace';
+          c.lineWidth=4;c.strokeStyle='#fff8e8';c.fillStyle='#714763';
+          const word=['PFFT!','BRRRP!','POOT!'][puff.seed%3];c.strokeText(word,0,0);c.fillText(word,0,0);c.restore();
+        }
+        if(ex.phase==='payoff') {
+          const t=clamp(ex.time/1.4),x=clamp(this.cam.cx+ex.visualZ*.45*k+60,85,w-85),y=clamp(this.cam.cy-ex.visualHeight*k-12,157,h-110);
+          c.save();c.translate(x,y);
+          const pop=s.reducedMotion?1:1+Math.sin(Math.min(1,t*4)*Math.PI)*.16;c.scale(pop,pop);
+          c.fillStyle='#fff1a8';c.strokeStyle='#c37a4b';c.lineWidth=2;c.beginPath();
+          for(let i=0;i<20;i++){const a=i*Math.PI/10,r=i%2?31:40;c.lineTo(Math.cos(a)*r*1.7,Math.sin(a)*r*.65);}c.closePath();c.fill();c.stroke();
+          c.fillStyle='#354d43';c.font='bold 14px ui-monospace, monospace';c.fillText('TOP NOTCH!',0,5);
+          for(let i=0;i<8;i++) {
+            const a=i*Math.PI/4,travel=s.reducedMotion?0:Math.sin(t*Math.PI/2)*20;
+            c.save();c.translate(Math.cos(a)*(63+travel),Math.sin(a)*(28+travel));c.rotate(a+t*(s.reducedMotion?0:3));
+            c.fillStyle=['#cf7195','#499e87','#e9b34e'][i%3];c.fillRect(-3,-3,6,6);c.restore();
+          }c.restore();
+        }
         c.fillStyle='#fff8e8';c.fillRect(0,h-65,w,65);
         c.fillStyle='#263c3b';c.font='bold '+(w<450?11:14)+'px ui-monospace, monospace';
         c.fillText('MASH SPACE / TAP TO CLIMB • MISS = GAME OVER',w/2,h-43);

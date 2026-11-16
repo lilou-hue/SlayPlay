@@ -34,7 +34,7 @@
     document.querySelector('.arc-scorecard__close')?.click();
   }
   function reset(startNow=false) {
-    dismissCard(); audio.pause();
+    dismissCard(); audio.pause();audio.setExtreme(false);
     s = {
       mode:startNow?'running':'idle', scene:'offline', previousScene:'offline', sceneTime:0, simTime:0, beat:0,
       speed:8, distance:0, score:0, combo:0, multiplier:1, success:0, target:3,
@@ -87,13 +87,15 @@
   function action() {
     if(paused || document.hidden || s.mode==='complete') return;
     if(s.mode==='idle') reset(true);
-    s.inputCount++;audio.fart();
-    s.effects.push({age:0,z:0,height:s.player.height,puff:true,big:false});
-    if(s.effects.length>8)s.effects.shift();
+    s.inputCount++;
     if(s.scene==='extreme') {
+      audio.fart();
       const e=s.extreme;
+      s.effects.push({age:0,z:e.visualZ*.45,height:e.visualHeight,puff:true,big:false,seed:s.inputCount});
+      if(s.effects.length>8)s.effects.shift();
+      if(e.phase!=='rewind')e.puff=s.effects[s.effects.length-1];
       if(e.phase==='active') {
-        e.acceptedPresses++;
+        e.acceptedPresses++;e.boostAt=s.sceneTime;
         if(e.firstPress===null)e.firstPress=e.time;
         // An 8-unit/second ascent envelope makes late bursts fail visibly, not via a hidden time gate.
         s.player.height=Math.min(30,1.35+8*(e.time-e.firstPress),s.player.height+1.35);
@@ -109,7 +111,7 @@
     const p=s.player;
     if(p.buffer<=0 || !p.grounded) return;
     p.buffer=0; p.grounded=false; p.velocity=7.7; p.jumps++;
-    s.lastJumpTime=s.simTime;
+    s.lastJumpTime=s.simTime;audio.jump(s.scene==='offline');
   }
   function enter(scene, reason) {
     if(reason) {
@@ -117,8 +119,12 @@
       if(s.transitions.length>48)s.transitions.shift();
       if(reason==='deadline') s.fallback++;
     }
+    audio.setExtreme(scene==='extreme');
     s.previousScene=s.scene;s.scene=scene;s.sceneTime=0;s.sceneDistance=0;
-    s.obstacles.length=0;s.pending=0;s.effects.length=0;s.impact=0;s.burst=0;
+    s.obstacles.length=0;s.pending=0;
+    // A phrase-ending landing still gets its brief response through the handoff.
+    // Keep only genuine earned feedback; deadlines and non-play transitions reset it.
+    if(reason!=='earned' || s.impact<=0){s.effects.length=0;s.impact=0;s.burst=0;}
     if(scene==='rupture') {
       s.dropAt=Math.ceil((s.simTime+1.2)/BEAT)*BEAT;
       audio.stopVoices();
@@ -143,7 +149,8 @@
       s.extreme={phase:'ready',time:0,targetHeight:24,ttc:6,acceptedPresses:0,
         firstPress:null,progress:0,cleared:false,contact:false,cactusZ:24,
         caption:'MASH SPACE / TAP TO CLIMB • MISS = GAME OVER',cue:-1,
-        rewindPosition:0,history:[[0,24,0,0]],sample:0,visualHeight:0,visualZ:0,pose:0};
+        rewindPosition:0,history:[[0,24,0,0,10,10,0,0,0]],sample:0,visualHeight:0,visualZ:0,pose:0,
+        boostAt:-100,recoilAge:10,puff:null};
       audio.stopVoices();
     } else if(scene==='collapse') {
       s.success=1;s.target=1;s.player.buffer=0;
@@ -298,6 +305,7 @@
   // Fixed-time collision; the small scalar tape is presentation only, never simulation replay.
   function updateExtreme(dt) {
     const e=s.extreme,p=s.player;e.time+=dt;
+    if(e.phase!=='rewind')e.recoilAge=s.sceneTime-e.boostAt;
     if(e.phase==='ready') {
       if(e.time>=1.5){e.phase='active';e.time=0;e.cue=-1;}
       return;
@@ -330,13 +338,16 @@
       const a=e.history[i],b=e.history[Math.min(i+1,e.history.length-1)];
       e.visualHeight=a[0]+(b[0]-a[0])*f;e.cactusZ=a[1]+(b[1]-a[1])*f;
       e.visualZ=a[2]+(b[2]-a[2])*f;e.pose=a[3]+(b[3]-a[3])*f;
+      e.recoilAge=a[4]+(b[4]-a[4])*f;
+      // Reuse the scalar tape: the most recent cloud shrinks back into its boost.
+      e.puff={age:a[5],height:a[6],z:a[7],seed:a[8]};
       e.caption='REWIND ◀◀';
       if(e.time>=2.2){Object.assign(p,{height:0,velocity:0,grounded:true,buffer:0});enter('collapse','extreme-cleared');}
       return;
     }
     e.visualHeight=p.height;e.pose+=dt*(e.phase==='payoff'?1+e.time*8:1);
     e.sample+=dt;
-    if(e.sample>=1/30){e.sample-=1/30;if(e.history.length<240)e.history.push([e.visualHeight,e.cactusZ,e.visualZ,e.pose]);}
+    if(e.sample>=1/30){e.sample-=1/30;if(e.history.length<240)e.history.push([e.visualHeight,e.cactusZ,e.visualZ,e.pose,e.recoilAge,e.puff?.age??10,e.puff?.height??0,e.puff?.z??0,e.puff?.seed??0]);}
     if(e.phase==='rewind'){e.caption='REWIND ◀◀';return;}
     const times=e.phase==='payoff'?[0,.48,.86,1.15]:[0,1.6,3,4,4.8,5.45];
     let cue=0;for(let i=0;i<times.length;i++)if(e.time>=times[i])cue=i;
@@ -417,7 +428,7 @@
     const next=s.obstacles.find(o=>!o.resolved);
     return freeze({
       version:4,health:s.health,maxHealth:s.maxHealth,recovery:s.recovery,lap:s.lap,variant:s.variant,multiplier:s.multiplier,lapEarned:s.lapEarned,sessionEarned:s.earned,lapScore:s.lapScore,banked:s.banked,impact:s.impact,burst:s.burst,
-      effectCounts:{impacts:s.effects.length,bursts:s.effects.filter(e=>e.big).length,transitions:s.transitions.length},mode:s.mode,scene:s.scene,sceneTime:s.sceneTime,success:s.success,target:s.target,
+      effectCounts:{puffs:s.effects.filter(e=>e.puff).length,impacts:s.effects.length,bursts:s.effects.filter(e=>e.big).length,transitions:s.transitions.length},mode:s.mode,scene:s.scene,sceneTime:s.sceneTime,success:s.success,target:s.target,
       earned:s.earned,fallback:s.fallback,transitions:s.transitions.map(t=>({...t})),
       simTime:s.simTime,beat:s.beat,playerHeight:s.player.height,player:{...s.player},
       nextTTC:next?next.z/s.speed:null,spawnIn:s.nextSpawn,score:s.score,combo:s.combo,echoes:s.echoes,
