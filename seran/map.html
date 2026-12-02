@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script defer src="/analytics.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Seran — a physically derived archipelago</title>
+<link rel="canonical" href="https://slayplay.io/seran/map.html">
+<meta name="description" content="An 84,000 km² island nation in the Philippine Sea as it stood in 1725, generated from tectonics, climate and erosion rather than drawn. Explore elevation, geology, climate, hydrology and the sea floor.">
+<link rel="icon" href="/icon.svg">
+<meta property="og:title" content="Seran — a physically derived archipelago">
+<meta property="og:description" content="Built from plate tectonics, orographic rainfall and 5 million years of simulated erosion. Nothing on the map was drawn by hand.">
+<meta property="og:image" content="/og-image.png">
+<style>
+  :root {
+    --bg: #070b14; --panel: #0d1424; --line: #1e2b45;
+    --ink: #dfe7f5; --dim: #8397b8; --accent: #6fd0e8;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    padding: 10px 16px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+  }
+  h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
+  h1 small { color: var(--dim); font-weight: 400; font-size: 13px; margin-left: 8px; }
+  header nav { margin-left: auto; display: flex; gap: 14px; font-size: 13px; }
+  header nav a { color: var(--dim); text-decoration: none; }
+  header nav a:hover { color: var(--accent); }
+
+  main { flex: 1; display: flex; min-height: 0; }
+  aside {
+    width: 232px; flex: none; border-right: 1px solid var(--line);
+    padding: 12px; overflow-y: auto; background: var(--panel);
+  }
+  aside h2 {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .09em;
+    color: var(--dim); margin: 4px 0 8px;
+  }
+  #layers { display: flex; flex-direction: column; gap: 3px; margin-bottom: 16px; }
+  #layers button, .tool {
+    text-align: left; background: transparent; color: var(--ink);
+    border: 1px solid transparent; border-radius: 6px;
+    padding: 6px 9px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  #layers button:hover, .tool:hover { background: #16223a; }
+  #layers button.on, .tool.on { background: #1b3350; border-color: var(--accent); }
+  #layers button:disabled { opacity: .5; cursor: wait; }
+  .tools { display: flex; gap: 6px; margin-bottom: 16px; }
+  .tool { border-color: var(--line); }
+  aside p { font-size: 12px; color: var(--dim); margin: 0 0 10px; }
+  aside a { color: var(--accent); }
+
+  #wrap {
+    flex: 1; position: relative; overflow: hidden; cursor: crosshair;
+    background: #05080f;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #wrap.grab { cursor: grabbing; }
+  #map {
+    image-rendering: auto; transform-origin: center center;
+    max-width: 100%; max-height: 100%;
+    box-shadow: 0 0 60px rgba(0,0,0,.7);
+  }
+  #readout {
+    position: absolute; left: 12px; bottom: 12px; pointer-events: none;
+    background: rgba(7,11,20,.86); border: 1px solid var(--line);
+    border-radius: 7px; padding: 7px 11px; font-size: 13px;
+    font-variant-numeric: tabular-nums; min-height: 20px;
+  }
+  #readout .ll { display: block; color: var(--dim); font-size: 11px; }
+  #legend {
+    position: absolute; right: 12px; bottom: 12px;
+    background: rgba(7,11,20,.86); border: 1px solid var(--line);
+    border-radius: 7px; padding: 8px 11px; font-size: 11px;
+    max-width: 45vw; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center;
+  }
+  #legend .ramp { display: flex; height: 9px; width: 190px; }
+  #legend .ramp i { flex: 1; }
+  #legend .lbl { color: var(--dim); }
+  #legend .sw { display: flex; align-items: center; gap: 5px; color: var(--dim); }
+  #legend .sw i { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
+  #loading {
+    position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; color: var(--dim); font-size: 14px;
+  }
+  @media (max-width: 760px) {
+    aside { width: 100%; height: 176px; border-right: 0; border-bottom: 1px solid var(--line); }
+    main { flex-direction: column; }
+    #legend { max-width: 92vw; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Seran <small>an archipelago derived, not drawn · 1725 CE</small></h1>
+  <nav>
+    <a href="/seran/">3D globe</a>
+    <a href="/trailblazer/">Trailblazer shop</a>
+    <a href="/">Arcade</a>
+    <a href="https://github.com/lilou-hue/seran">Source &amp; docs</a>
+  </nav>
+</header>
+
+<main>
+  <aside>
+    <h2>Layers</h2>
+    <div id="layers"></div>
+    <h2>View</h2>
+    <div class="tools">
+      <button class="tool on" id="shade">Hillshade</button>
+      <button class="tool" id="reset">Reset</button>
+    </div>
+    <h2>About</h2>
+    <p>84,000 km² in the Philippine Sea. Nothing here was painted: the
+    coastline is where an eroded surface meets the sea, the volcanoes sit where
+    the subducting slab reaches melting depth, and the rain shadow comes out of
+    linear orographic theory.</p>
+    <p>Scroll to zoom, drag to pan. Values under the cursor are read from the
+    model, not from the colours.</p>
+    <p><a href="https://github.com/lilou-hue/seran">How it was built →</a></p>
+  </aside>
+
+  <div id="wrap">
+    <canvas id="map"></canvas>
+    <div id="readout"></div>
+    <div id="legend"></div>
+    <div id="loading">Loading terrain…</div>
+  </div>
+</main>
+
+<script src="/seran/viewer.js"></script>
+</body>
+</html>

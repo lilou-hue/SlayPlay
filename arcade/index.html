@@ -1,8 +1,8 @@
 <!DOCTYPE html>
+<!-- Edit arcade/index.html for both the homepage and the installed arcade. -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- Google tag (gtag.js) -->
     <script defer src="/analytics.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SlayPlay | 20+ Free Arcade Games — Play Instantly in Your Browser</title>
@@ -212,6 +212,43 @@
         margin-bottom: 0.75rem;
         letter-spacing: 0.01em;
       }
+
+      /* ── Permanent story pick ── */
+      .story-pick {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: .5rem 1rem;
+        width: 100%;
+        max-width: 760px;
+        margin-bottom: 1rem;
+        padding: .85rem 1rem;
+        border: 1px solid #a96a62;
+        border-radius: 18px;
+        background: linear-gradient(90deg, #1e1118 20%, #1e1118b3),
+                    url('/arcade/dont-knock-back-art/images/hallway_night_far.webp') center 48% / cover, #1e1118;
+        color: #fff6f2;
+        text-decoration: none;
+      }
+      .story-pick:hover { border-color: #ffd3c3; }
+      .story-pick:focus-visible { outline: 3px solid #ffd3c3; outline-offset: 3px; }
+      .story-pick__genre { display: block; color: #f5bcae; font-size: .75rem; }
+      .story-pick__title { display: block; font-size: clamp(1.2rem, 5vw, 1.6rem); font-weight: 700; }
+      .story-pick__play {
+        padding: .45rem .8rem;
+        border-radius: 999px;
+        background: #ffd3c3;
+        color: #2e131b;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .dont-knock-back-preview {
+        background: #1e1118 url('/arcade/dont-knock-back-art/images/hallway_night_far.webp') center / cover;
+      }
+      .dont-knock-back-tag { background: #a96a6230; color: #f5bcae; }
 
       /* ── Featured Game Spotlight ── */
       .spotlight {
@@ -657,6 +694,8 @@
         color: rgba(161,161,170,0.85);
         font-size: 0.8rem;
       }
+      .footer__links { margin-top: .45rem; }
+      .footer__links a { color: inherit; }
 
       /* ── Responsive ── */
       @media (max-width: 680px) {
@@ -750,7 +789,7 @@
       </div>
       <div class="arena-lore">&#x2694;&#xFE0F; Welcome to the Arena &#x2694;&#xFE0F;</div>
       <p class="tagline" data-i18n="pickAGame">Players compete across dimensions. Choose your zone.</p>
-      <p class="arena-subtitle">Every game feeds your rank. Every point matters.</p>
+      <p class="arena-subtitle">Play ranked games to climb the Arena leaderboard.</p>
       <nav class="nav-bar">
         <a href="/arcade/achievements/" class="nav-pill">&#x1F3C6; Achievements</a>
         <a href="/arcade/shop/" class="nav-pill">&#x1F6D2; Shop</a>
@@ -758,6 +797,14 @@
         <a href="/arcade/profile/" class="nav-pill" data-i18n="profileLink">&#x1F464; Profile</a>
       </nav>
     </header>
+
+    <a href="/arcade/dont-knock-back/" class="story-pick" id="dontKnockBackPlay">
+      <span>
+        <span class="story-pick__genre">Psychological horror · Story game</span>
+        <span class="story-pick__title">Don’t Knock Back</span>
+      </span>
+      <span class="story-pick__play">Play now <span aria-hidden="true">&#8594;</span></span>
+    </a>
 
     <!-- Featured Game Spotlight — instant action, zero thinking -->
     <a href="/arcade/flappy-bird/" class="spotlight" id="spotlight">
@@ -842,6 +889,15 @@
 
     <!-- Games Grid -->
     <div class="games-grid">
+      <a href="/arcade/dont-knock-back/" class="game-card" data-pinned>
+        <div class="card-preview dont-knock-back-preview"></div>
+        <div class="card-body">
+          <h2>Don’t Knock Back</h2>
+          <p>A psychological horror visual novel. Your choices shape what happens next.</p>
+          <span class="card-tag dont-knock-back-tag">Horror</span>
+        </div>
+      </a>
+
       <a href="/arcade/heart-serve/" class="game-card game-card--featured">
         <div class="card-preview heart-serve-preview">
           <canvas id="heartServeCanvas" width="360" height="200"></canvas>
@@ -1195,9 +1251,11 @@
         var rng = makeRng(slot);
         shuffle(allCards, rng);
 
-        /* Move the featured game's card to position 0 */
+        /* Keep the featured game and the pinned story in the visible grid. */
         var fi = allCards.findIndex(function(c) { return c.getAttribute('href') === featured.href; });
         if (fi > 0) { allCards.unshift(allCards.splice(fi, 1)[0]); }
+        var pi = allCards.findIndex(function(c) { return c.hasAttribute('data-pinned'); });
+        if (pi > 1) { allCards.splice(1, 0, allCards.splice(pi, 1)[0]); }
 
         /* Apply / remove featured class */
         allCards.forEach(function(c, i) {
@@ -1321,6 +1379,7 @@
 
     <footer class="footer">
       <p>SlayPlay Arena &mdash; compete across dimensions</p>
+      <p class="footer__links"><a href="/seran/map.html">Seran map</a> &middot; <a href="/trailblazer/">Trailblazer shop</a></p>
     </footer>
 
     <script>
@@ -3921,7 +3980,7 @@
 
     })();
     </script>
-    <script src="i18n.js"></script>
+    <script src="/arcade/i18n.js"></script>
     <script>
       I18N.createSelector(document.body);
       I18N.applyDOM();
@@ -4181,20 +4240,22 @@
     <script>
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/arcade/sw.js').then(function(reg) {
-          /* Force new SW to activate immediately and reload for fresh content */
-          reg.addEventListener('updatefound', function() {
-            var nw = reg.installing;
-            if (nw) {
-              nw.addEventListener('statechange', function() {
-                if (nw.state === 'activated' && !sessionStorage.getItem('sw_refreshed')) {
-                  sessionStorage.setItem('sw_refreshed', '1');
-                  window.location.reload();
-                }
-              });
-            }
-          });
-          reg.update();
-        });
+          /* Only reload a page the new arcade worker can control. */
+          if (location.href.startsWith(reg.scope)) {
+            reg.addEventListener('updatefound', function() {
+              var nw = reg.installing;
+              if (nw) {
+                nw.addEventListener('statechange', function() {
+                  if (nw.state === 'activated' && !sessionStorage.getItem('sw_refreshed')) {
+                    sessionStorage.setItem('sw_refreshed', '1');
+                    window.location.reload();
+                  }
+                });
+              }
+            });
+          }
+          reg.update().catch(function() { /* Already usable offline. */ });
+        }).catch(function() { /* The arcade still works without a service worker. */ });
       }
     </script>
     <script>

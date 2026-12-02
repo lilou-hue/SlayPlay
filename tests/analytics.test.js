@@ -34,7 +34,18 @@ test('public pages have exactly one consent hook; previews and legacy direct tag
   assert.match(worker, /['"]\/analytics\.js['"]/);
 });
 
-test('Pages restores the hook after Don’t Knock Back rebuilds, but leaves previews alone', t => {
+test('the homepage and installed app open the same arcade', () => {
+  const arcade = fs.readFileSync(path.join(root, 'arcade/index.html'), 'utf8');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'arcade/manifest.json'), 'utf8'));
+  assert.equal(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), arcade);
+  assert.equal(manifest.start_url, '/arcade/');
+  assert.equal(manifest.scope, '/arcade/');
+  assert.match(arcade, /href="\/arcade\/dont-knock-back\/"[^>]+id="dontKnockBackPlay"/);
+  assert.match(arcade, /href="\/seran\/map\.html"/);
+  assert.match(fs.readFileSync(path.join(root, 'seran/map.html'), 'utf8'), /src="\/seran\/viewer\.js"/);
+});
+
+test('Pages publishes the arcade at root and restores the hook after game rebuilds', t => {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'slayplay-pages-'));
   t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
   const production = path.join(fixture, 'arcade', 'dont-knock-back');
@@ -46,8 +57,12 @@ test('Pages restores the hook after Don’t Knock Back rebuilds, but leaves prev
     fs.writeFileSync(path.join(dir, 'extras', 'credits.html'), html);
   }
   fs.writeFileSync(path.join(production, 'music-audition.html'), html);
+  const arcade = '<title>SlayPlay Arcade</title>';
+  fs.writeFileSync(path.join(fixture, 'arcade', 'index.html'), arcade);
+  fs.writeFileSync(path.join(fixture, 'index.html'), '<title>Old homepage</title>');
   preparePages(fixture);
   preparePages(fixture);
+  assert.equal(fs.readFileSync(path.join(fixture, 'index.html'), 'utf8'), arcade);
   for (const file of ['index.html', 'extras/credits.html']) {
     assert.equal(fs.readFileSync(path.join(production, file), 'utf8').split(ANALYTICS_TAG).length, 2);
     assert.equal(fs.readFileSync(path.join(preview, file), 'utf8'), html);

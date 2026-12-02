@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Prepare and verify analytics coverage
+      - name: Prepare homepage and verify Pages assets
         run: |
           node tools/prepare-pages.js
           node --test tests/analytics.test.js

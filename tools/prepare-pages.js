@@ -16,6 +16,11 @@ function addAnalyticsTag(html) {
 }
 
 function preparePages(root = path.join(__dirname, '..')) {
+  // Serve the same arcade at the site root and the existing PWA start URL.
+  const home = path.join(root, 'index.html');
+  const arcadeHome = fs.readFileSync(path.join(root, 'arcade', 'index.html'), 'utf8');
+  if (!fs.existsSync(home) || fs.readFileSync(home, 'utf8') !== arcadeHome) fs.writeFileSync(home, arcadeHome);
+
   function visit(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name);

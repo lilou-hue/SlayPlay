@@ -1,10 +1,10 @@
 {
   "name": "SlayPlay Arcade",
   "short_name": "SlayPlay",
-  "description": "Your free browser arcade. 20+ games — Flappy Bird, Snake, Tetris, rhythm, horror & more. No downloads, no sign-ups.",
+  "description": "Your free browser arcade. Play Don’t Knock Back, Flappy Bird, Snake, Tetris and more. No downloads, no sign-ups.",
   "start_url": "/arcade/",
   "display": "standalone",
-  "background_color": "#0f0c29",
+  "background_color": "#09090b",
   "theme_color": "#302b63",
   "icons": [
     {

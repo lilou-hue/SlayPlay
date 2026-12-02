@@ -8,9 +8,8 @@
  */
 'use strict';
 
-// Resolve against THIS script's URL, not the page's. The page lives at "/"
-// and the data at "/seran/data/", so a bare relative path would look in the
-// wrong place.
+// Resolve the terrain data against the viewer script, independent of the
+// address of the page that embeds it.
 const DATA = new URL('data/', document.currentScript.src).href;
 const state = {
   meta: null,

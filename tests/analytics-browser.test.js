@@ -11,6 +11,7 @@ const origin = 'https://slayplay.test';
 const stream = 'G-VMLC97VBGN';
 const files = new Set([
   '/index.html', '/analytics.js', '/arcade/arcade.js', '/arcade/index.html',
+  '/arcade/i18n.js', '/arcade/arcade.css', '/arcade/leaderboard.js',
   '/arcade/no-internet/index.html', '/arcade/dont-knock-back/index.html',
   '/arcade/dont-knock-back-preview/index.html', '/arcade/wet-lab-preview/index.html',
   '/arcade/dont-knock-back/music-audition.html',
@@ -52,7 +53,7 @@ async function fixture(context, { blockTag = false, beforeTagResponse } = {}) {
       const pathname = url.pathname.endsWith('/') ? `${url.pathname}index.html` : url.pathname;
       if (url.origin === origin && files.has(pathname)) {
         return await request.respond({
-          contentType: pathname.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/javascript; charset=utf-8',
+          contentType: { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript' }[path.extname(pathname)] + '; charset=utf-8',
           body: fs.readFileSync(path.join(root, pathname), 'utf8'),
         });
       }
@@ -76,6 +77,26 @@ function commands(page) {
 function waitForConfig(page) {
   return page.waitForFunction(id => window.dataLayer?.some(command => command[0] === 'config' && command[1] === id), {}, stream);
 }
+
+test('both arcade entrances show Don’t Knock Back on the first mobile screen', async t => {
+  const { page, visit } = await fixture(await newContext(t));
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'arcade/manifest.json'), 'utf8'));
+  await page.setViewport({ width: 360, height: 640, isMobile: true, hasTouch: true });
+  for (const entrance of ['/', manifest.start_url]) {
+    await visit(entrance);
+    assert.equal(page.url(), origin + entrance);
+    const state = await page.$eval('#dontKnockBackPlay', link => ({
+      visibleOnFirstScreen: link.getBoundingClientRect().top >= 0 && link.getBoundingClientRect().bottom <= innerHeight,
+      href: link.getAttribute('href'),
+      visibleCard: !!document.querySelector('.games-grid > .game-card[data-pinned]'),
+      i18nLoaded: typeof I18N !== 'undefined',
+    }));
+    assert.deepEqual(state, { visibleOnFirstScreen: true, href: '/arcade/dont-knock-back/', visibleCard: true, i18nLoaded: true });
+  }
+  await Promise.all([page.waitForNavigation(), page.locator('#dontKnockBackPlay').click()]);
+  assert.equal(page.url(), origin + '/arcade/dont-knock-back/');
+  assert.match(await page.title(), /DON'T KNOCK BACK/);
+});
 
 test('no tracking before opt-in; one GA4 config per page and No Internet sends game_over', async t => {
   const { page, tags, visit } = await fixture(await newContext(t));
