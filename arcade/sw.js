@@ -1,7 +1,9 @@
-const CACHE_NAME = 'slayplay-arcade-v42';
+// Bump when changing a precached asset, including the shared /analytics.js.
+const CACHE_NAME = 'slayplay-arcade-v43';
 
 const PRECACHE_URLS = [
   '/arcade/',
+  '/analytics.js',
   '/arcade/i18n.js',
   '/arcade/leaderboard.js',
   '/arcade/leaderboard.css',

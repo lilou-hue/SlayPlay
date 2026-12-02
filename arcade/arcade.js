@@ -115,7 +115,7 @@
 
   /* ── Analytics helper ── */
   function track(event, params) {
-    if (typeof gtag === 'function') gtag('event', event, params || {});
+    window.SlayPlayAnalytics?.track(event, params);
   }
 
   /* ── Helpers ── */
